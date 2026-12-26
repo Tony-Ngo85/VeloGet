@@ -156,7 +156,7 @@ class VeloGetApp(ctk.CTk):
         )
         self.tabview.grid(row=1, column=0, padx=12, pady=(4, 10), sticky="nsew")
 
-        self.tab_download = self.tabview.add("Tải & Hàng đợi")
+        self.tab_download = self.tabview.add("Tải xuống")
         self.tab_history = self.tabview.add("Lịch sử")
         self.tab_settings = self.tabview.add("Cài đặt")
 
@@ -263,7 +263,7 @@ class VeloGetApp(ctk.CTk):
         qbar = ctk.CTkFrame(tab, fg_color="transparent")
         qbar.grid(row=2, column=0, padx=8, pady=(2, 4), sticky="ew")
         qbar.grid_columnconfigure(1, weight=1)
-        ctk.CTkLabel(qbar, text="Hàng đợi tải", font=ctk.CTkFont(size=13, weight="bold"), anchor="w").grid(
+        ctk.CTkLabel(qbar, text="Danh sách tải", font=ctk.CTkFont(size=13, weight="bold"), anchor="w").grid(
             row=0, column=0, padx=(0, 10), sticky="w"
         )
         self.status_hint = ctk.CTkLabel(
@@ -612,7 +612,7 @@ class VeloGetApp(ctk.CTk):
 
         title = self._last_info.title if (self._last_info and self._last_info.url == clean_url) else clean_url
         self.queue_manager.add_task(url=clean_url, title=title, quality_key=quality_key)
-        self.status_hint.configure(text="Đã thêm vào hàng đợi tải.")
+        self.status_hint.configure(text="Đã thêm vào danh sách tải.")
         self._last_info = None
 
     def _enqueue_playlist(self, url: str, quality_key: str) -> None:
@@ -638,7 +638,7 @@ class VeloGetApp(ctk.CTk):
             f"«{pl_title}»\n\n"
             f"Chất lượng: {quality_key.upper()}\n"
             f"Lưu vào thư mục:\n{subdir}\n\n"
-            "Anh có muốn thêm tất cả vào hàng đợi tải ngay không?",
+            "Bạn có muốn thêm tất cả vào danh sách tải ngay không?",
         )
         if not ok:
             self.status_hint.configure(text="Đã hủy tải Playlist.")
@@ -651,7 +651,7 @@ class VeloGetApp(ctk.CTk):
                 quality_key=quality_key,
                 output_dir=str(subdir),
             )
-        self.tabview.set("Tải & Hàng đợi")
+        self.tabview.set("Tải xuống")
         self.status_hint.configure(text=f"Đã thêm {len(entries)} mục [{quality_key.upper()}] từ Playlist.")
 
     def _on_playlist_error(self, err: str) -> None:
@@ -909,7 +909,7 @@ class VeloGetApp(ctk.CTk):
             f"Phát hiện máy chưa có công cụ nền: {names}.\n\n"
             "VeloGet có thể tự tải 1 lần duy nhất từ GitHub chính thức (bản gọn nhẹ) "
             "để ghép video 4K/1080p, xuất MP3 và tải YouTube không lỗi 403.\n\n"
-            "Anh có muốn tải ngay bây giờ không?",
+            "Bạn có muốn tải ngay bây giờ không?",
         )
         if answer:
             self._start_bootstrap_download()
@@ -990,8 +990,8 @@ class VeloGetApp(ctk.CTk):
                 hover_color="#1D4ED8",
             )
             if not silent:
-                self.update_status_label.configure(text=f"Anh đang dùng bản mới nhất (v{APP_VERSION}).")
-                messagebox.showinfo(APP_NAME, f"Anh đang dùng bản mới nhất (v{APP_VERSION}).")
+                self.update_status_label.configure(text=f"Bạn đang dùng bản mới nhất (v{APP_VERSION}).")
+                messagebox.showinfo(APP_NAME, f"Bạn đang dùng bản mới nhất (v{APP_VERSION}).")
 
     def _on_app_update_check_failed(self, err: str, silent: bool) -> None:
         self.app_update_btn.configure(state="normal", text="Kiểm tra cập nhật")
@@ -1067,7 +1067,7 @@ class VeloGetApp(ctk.CTk):
     def _on_clipboard_video_url(self, url: str) -> None:
         # Không mở popup nhỏ — điền thẳng vào cửa sổ chính
         self._restore_window()
-        self.tabview.set("Tải & Hàng đợi")
+        self.tabview.set("Tải xuống")
         self.url_entry.delete(0, "end")
         self.url_entry.insert(0, url)
         self.status_hint.configure(text="Đã bắt link từ Clipboard — chọn chất lượng rồi bấm Tải ngay.")
@@ -1080,7 +1080,7 @@ class VeloGetApp(ctk.CTk):
     ) -> None:
         # Luôn chạy thẳng trên cửa sổ chính to, không bao giờ mở popup nhỏ
         self._restore_window()
-        self.tabview.set("Tải & Hàng đợi")
+        self.tabview.set("Tải xuống")
         self.clipboard_watcher.ignore_url(url)
         if quality_key and is_playlist:
             self._enqueue_playlist(url, quality_key)

@@ -33,7 +33,7 @@ def main() -> None:
     if mutex is None:
         messagebox.showinfo(
             "VeloGet",
-            "VeloGet đang chạy sẵn rồi! Anh kiểm tra biểu tượng màu xanh ở góc phải thanh Taskbar nhé.",
+            "VeloGet đang chạy sẵn. Hãy kiểm tra biểu tượng màu xanh ở góc phải thanh Taskbar.",
         )
         return
 
