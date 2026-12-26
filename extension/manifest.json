@@ -1,0 +1,46 @@
+{
+  "manifest_version": 3,
+  "name": "VeloGet — Video Downloader Button",
+  "version": "1.0.0",
+  "description": "Hiện nút nổi Tải video kiểu IDM trên YouTube, Facebook, TikTok, Instagram, X và gửi an toàn về ứng dụng VeloGet.",
+  "permissions": [
+    "activeTab"
+  ],
+  "host_permissions": [
+    "http://127.0.0.1:38472/*"
+  ],
+  "icons": {
+    "16": "icons/icon16.png",
+    "48": "icons/icon48.png",
+    "128": "icons/icon128.png"
+  },
+  "action": {
+    "default_title": "VeloGet — Tải video trang này",
+    "default_popup": "popup.html",
+    "default_icon": {
+      "16": "icons/icon16.png",
+      "48": "icons/icon48.png"
+    }
+  },
+  "background": {
+    "service_worker": "background.js"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://*.youtube.com/*",
+        "https://youtu.be/*",
+        "https://*.facebook.com/*",
+        "https://fb.watch/*",
+        "https://*.tiktok.com/*",
+        "https://*.instagram.com/*",
+        "https://*.x.com/*",
+        "https://*.twitter.com/*",
+        "https://*.vimeo.com/*"
+      ],
+      "js": ["content.js"],
+      "css": ["content.css"],
+      "run_at": "document_idle"
+    }
+  ]
+}

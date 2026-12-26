@@ -1,0 +1,5 @@
+yt-dlp>=2025.01.01
+customtkinter>=5.2.2
+pillow>=11.0.0
+pystray>=0.19.5
+pyinstaller>=6.10.0
