@@ -145,6 +145,7 @@ class DownloadQueueManager:
             )
             with self._lock:
                 task.title = result.title or task.title
+                task.quality_key = result.quality or task.quality_key
                 task.file_path = result.file_path
                 task.percent = 100.0
                 task.speed_text = ""

@@ -133,6 +133,17 @@ def _urlopen_with_ssl(req: Request, timeout: int):
     return urlopen(req, timeout=timeout, context=_build_ssl_context())
 
 
+def _curl_fetch_text(url: str) -> str:
+    tmp_dir = Path(tempfile.gettempdir()) / "veloget_update"
+    tmp_dir.mkdir(parents=True, exist_ok=True)
+    tmp_file = tmp_dir / "latest_release.json"
+    try:
+        _curl_download_fallback(url, tmp_file)
+        return tmp_file.read_text(encoding="utf-8")
+    finally:
+        tmp_file.unlink(missing_ok=True)
+
+
 def check_for_app_update(current_version: str) -> Optional[AppUpdateInfo]:
     """Kiểm tra bản phát hành mới nhất trên GitHub Releases của Tony-Ngo85/VeloGet."""
     if not is_safe_update_url(LATEST_RELEASE_API):
@@ -144,8 +155,15 @@ def check_for_app_update(current_version: str) -> Optional[AppUpdateInfo]:
             "Accept": "application/vnd.github+json",
         },
     )
-    with _urlopen_with_ssl(req, timeout=15) as resp:
-        data = json.loads(resp.read().decode("utf-8"))
+    try:
+        with _urlopen_with_ssl(req, timeout=15) as resp:
+            raw_text = resp.read().decode("utf-8")
+    except Exception as exc:
+        if "CERTIFICATE_VERIFY_FAILED" in str(exc) or isinstance(exc, ssl.SSLError):
+            raw_text = _curl_fetch_text(LATEST_RELEASE_API)
+        else:
+            raise
+    data = json.loads(raw_text)
 
     tag = str(data.get("tag_name") or "").strip()
     if not tag or not is_newer_version(tag, current_version):

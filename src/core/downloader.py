@@ -97,13 +97,22 @@ def format_duration(seconds: int) -> str:
 
 
 def _build_format_selector(quality_key: str) -> str:
+    """Ưu tiên H.264 (avc1) rồi VP9 — né AV1 bitrate thấp gây mờ & giật trên VLC/Windows.
+
+    Tải trực tiếp luồng gốc (không encode lại) nên giữ nguyên tốc độ tối đa.
+    """
     key = (quality_key or "1080p").lower()
     if key == "m4a":
         return "bestaudio[ext=m4a]/bestaudio/best"
     if key == "mp3":
         return "bestaudio/best"
     if key == "best":
-        return "bestvideo+bestaudio/best"
+        return (
+            "bestvideo[vcodec^=avc1]+bestaudio[ext=m4a]/"
+            "bestvideo[vcodec^=vp9]+bestaudio/"
+            "bestvideo[vcodec^=vp09]+bestaudio/"
+            "bestvideo+bestaudio/best"
+        )
     height_map = {
         "4k": 2160,
         "2160p": 2160,
@@ -114,10 +123,31 @@ def _build_format_selector(quality_key: str) -> str:
     }
     height = height_map.get(key, 1080)
     return (
-        f"bestvideo[height<={height}][ext=mp4]+bestaudio[ext=m4a]/"
+        f"bestvideo[height<={height}][vcodec^=avc1]+bestaudio[ext=m4a]/"
+        f"bestvideo[height<={height}][vcodec^=avc1]+bestaudio/"
+        f"bestvideo[height<={height}][vcodec^=vp9]+bestaudio/"
+        f"bestvideo[height<={height}][vcodec^=vp09]+bestaudio/"
         f"bestvideo[height<={height}]+bestaudio/"
         f"best[height<={height}]/best"
     )
+
+
+def _describe_actual_quality(info: dict, quality_key: str) -> str:
+    key = (quality_key or "").lower()
+    if key in ("mp3", "m4a"):
+        return key.upper()
+    height = info.get("height")
+    vcodec = str(info.get("vcodec") or "").lower()
+    codec_label = ""
+    if vcodec.startswith("avc"):
+        codec_label = "H.264"
+    elif vcodec.startswith("vp9") or vcodec.startswith("vp09"):
+        codec_label = "VP9"
+    elif vcodec.startswith("av01"):
+        codec_label = "AV1"
+    if height:
+        return f"{height}p • {codec_label}" if codec_label else f"{height}p"
+    return key.upper() or "VIDEO"
 
 
 def strip_playlist_params(url: str) -> str:
@@ -472,13 +502,14 @@ def _run_download_once(
     output_file = _locate_output_file(out_dir, prepared, quality_key)
     safe_title = sanitize_filename(str(info.get("title") or output_file.stem))
     size_bytes = output_file.stat().st_size if output_file.exists() else 0
+    actual_quality = _describe_actual_quality(info, quality_key)
 
     return DownloadResult(
         title=safe_title,
         url=url,
         file_path=str(output_file),
         file_size_bytes=size_bytes,
-        quality=quality_key,
+        quality=actual_quality,
         platform=str(info.get("extractor_key") or info.get("extractor") or "").strip(),
         used_aria2c=actually_using_aria2c,
     )

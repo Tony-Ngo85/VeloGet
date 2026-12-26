@@ -12,7 +12,9 @@ if str(SRC_DIR) not in sys.path:
     sys.path.insert(0, str(SRC_DIR))
 
 from core.downloader import (
+    _build_format_selector,
     _cleanup_partial_files,
+    _describe_actual_quality,
     _extract_youtube_video_id,
     is_playlist_url,
     strip_playlist_params,
@@ -59,6 +61,27 @@ class TestDownloaderIsolation(unittest.TestCase):
             self.assertFalse(aria.exists())
             self.assertTrue(keep_done.exists())
             self.assertTrue(keep_other.exists())
+
+    def test_format_selector_prefers_h264_and_vp9(self) -> None:
+        sel_1080 = _build_format_selector("1080p")
+        self.assertIn("vcodec^=avc1", sel_1080)
+        self.assertIn("vcodec^=vp9", sel_1080)
+        self.assertLess(sel_1080.index("avc1"), sel_1080.index("vp9"))
+
+        sel_4k = _build_format_selector("4k")
+        self.assertIn("height<=2160", sel_4k)
+        self.assertIn("vcodec^=avc1", sel_4k)
+
+    def test_describe_actual_quality(self) -> None:
+        self.assertEqual(
+            _describe_actual_quality({"height": 1080, "vcodec": "avc1.640028"}, "4k"),
+            "1080p • H.264",
+        )
+        self.assertEqual(
+            _describe_actual_quality({"height": 2160, "vcodec": "vp09.00.51.08"}, "4k"),
+            "2160p • VP9",
+        )
+        self.assertEqual(_describe_actual_quality({}, "mp3"), "MP3")
 
 
 if __name__ == "__main__":

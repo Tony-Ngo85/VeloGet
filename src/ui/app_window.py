@@ -1007,9 +1007,14 @@ class VeloGetApp(ctk.CTk):
 
     def _on_app_update_check_failed(self, err: str, silent: bool) -> None:
         self.app_update_btn.configure(state="normal", text="Kiểm tra cập nhật")
-        if not silent:
-            self.update_status_label.configure(text=f"Không kiểm tra được cập nhật: {err[:120]}")
-            messagebox.showwarning(APP_NAME, f"Không kiểm tra được cập nhật:\n{err[:240]}")
+        if silent:
+            # Nếu lúc mới mở app bị chập chờn mạng/SSL -> thử lại 1 lần sau 30 giây
+            if not getattr(self, "_update_retried", False):
+                self._update_retried = True
+                self.after(30000, lambda: self._check_app_update(silent=True))
+            return
+        self.update_status_label.configure(text=f"Không kiểm tra được cập nhật: {err[:120]}")
+        messagebox.showwarning(APP_NAME, f"Không kiểm tra được cập nhật:\n{err[:240]}")
 
     def _on_app_update_clicked(self) -> None:
         if self._available_update is not None:
@@ -1019,6 +1024,7 @@ class VeloGetApp(ctk.CTk):
             self._check_app_update(silent=False)
 
     def _prompt_and_install_update(self, info: AppUpdateInfo) -> None:
+        self._restore_window()
         answer = messagebox.askyesno(
             APP_NAME,
             f"Đã có bản mới VeloGet v{info.version} (hiện tại v{APP_VERSION}).\n\n"
