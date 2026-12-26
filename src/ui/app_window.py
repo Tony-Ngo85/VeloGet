@@ -77,6 +77,7 @@ class VeloGetApp(ctk.CTk):
         self._last_info: Optional[MediaInfo] = None
         self._queue_widgets: Dict[int, dict] = {}
         self._available_update: Optional[AppUpdateInfo] = None
+        self._prompted_update_versions: set[str] = set()
 
         self.queue_manager = DownloadQueueManager(
             config=self.config_data,
@@ -117,7 +118,7 @@ class VeloGetApp(ctk.CTk):
         self.clipboard_watcher.prime_current()
         self._schedule_clipboard_poll()
         self.after(700, self._check_bootstrap_tools)
-        self.after(1500, lambda: self._check_app_update(silent=True))
+        self.after(1500, self._schedule_periodic_update_check)
 
     # ------------------------------------------------------------------ UI Build
     def _build_ui(self) -> None:
@@ -953,6 +954,11 @@ class VeloGetApp(ctk.CTk):
         else:
             messagebox.showerror(APP_NAME, msg)
 
+    def _schedule_periodic_update_check(self) -> None:
+        self._check_app_update(silent=True)
+        # Tự kiểm tra lại mỗi 6 giờ nếu app chạy nền dưới khay hệ thống
+        self.after(6 * 60 * 60 * 1000, self._schedule_periodic_update_check)
+
     def _check_app_update(self, *, silent: bool) -> None:
         if not silent:
             self.app_update_btn.configure(state="disabled", text="Đang kiểm tra...")
@@ -980,8 +986,12 @@ class VeloGetApp(ctk.CTk):
             self.update_status_label.configure(
                 text=f"Đã có bản mới VeloGet v{info.version} trên GitHub — bấm nút để tự tải & cài đè."
             )
-            if not silent:
+            # Tự bật hộp thoại thông báo 1 lần duy nhất cho mỗi phiên bản mới
+            if info.version not in self._prompted_update_versions:
+                self._prompted_update_versions.add(info.version)
                 self._prompt_and_install_update(info)
+            elif not silent:
+                self._start_update_download(info)
         else:
             self.app_update_btn.configure(
                 state="normal",
@@ -1001,7 +1011,8 @@ class VeloGetApp(ctk.CTk):
 
     def _on_app_update_clicked(self) -> None:
         if self._available_update is not None:
-            self._prompt_and_install_update(self._available_update)
+            # Người dùng đã bấm trực tiếp nút/pill cam -> tải & cập nhật ngay, không hỏi lặp lại
+            self._start_update_download(self._available_update)
         else:
             self._check_app_update(silent=False)
 
@@ -1013,9 +1024,10 @@ class VeloGetApp(ctk.CTk):
             f"cài đè sạch (giữ nguyên cấu hình & lịch sử) và tự mở lại app.\n\n"
             "Cập nhật ngay bây giờ?",
         )
-        if not answer:
-            return
+        if answer:
+            self._start_update_download(info)
 
+    def _start_update_download(self, info: AppUpdateInfo) -> None:
         self.app_update_btn.configure(state="disabled", text="Đang tải bản mới...")
         self.tabview.set("Cài đặt")
 
