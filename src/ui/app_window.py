@@ -31,7 +31,14 @@ from core.local_bridge import LocalBridgeServer
 from core.queue_manager import DownloadQueueManager, QueueTask
 from core.security import ensure_safe_output_dir, sanitize_filename, validate_url
 from core.tools import get_tool_status
-from core.updater import get_ytdlp_version, update_ytdlp
+from core.updater import (
+    AppUpdateInfo,
+    check_for_app_update,
+    download_and_verify_update,
+    get_ytdlp_version,
+    launch_installer,
+    update_ytdlp,
+)
 from ui.tray import SystemTray
 
 
@@ -69,6 +76,7 @@ class VeloGetApp(ctk.CTk):
         self.tool_status = get_tool_status()
         self._last_info: Optional[MediaInfo] = None
         self._queue_widgets: Dict[int, dict] = {}
+        self._available_update: Optional[AppUpdateInfo] = None
 
         self.queue_manager = DownloadQueueManager(
             config=self.config_data,
@@ -109,6 +117,7 @@ class VeloGetApp(ctk.CTk):
         self.clipboard_watcher.prime_current()
         self._schedule_clipboard_poll()
         self.after(700, self._check_bootstrap_tools)
+        self.after(1500, lambda: self._check_app_update(silent=True))
 
     # ------------------------------------------------------------------ UI Build
     def _build_ui(self) -> None:
@@ -497,10 +506,20 @@ class VeloGetApp(ctk.CTk):
         tools_btn_box = ctk.CTkFrame(info_box, fg_color="transparent")
         tools_btn_box.grid(row=0, column=1, padx=12, pady=10, sticky="e")
 
+        self.app_update_btn = ctk.CTkButton(
+            tools_btn_box,
+            text="Kiểm tra cập nhật",
+            width=155,
+            fg_color=("#2563EB", "#2563EB"),
+            hover_color=("#1D4ED8", "#1D4ED8"),
+            command=self._on_app_update_clicked,
+        )
+        self.app_update_btn.pack(pady=(0, 6))
+
         self.bootstrap_btn = ctk.CTkButton(
             tools_btn_box,
             text="Tải công cụ nền",
-            width=140,
+            width=155,
             fg_color=("#E2E8F0", "#334155"),
             hover_color=("#CBD5E1", "#475569"),
             text_color=("#0F172A", "#F8FAFC"),
@@ -508,7 +527,15 @@ class VeloGetApp(ctk.CTk):
         )
         self.bootstrap_btn.pack(pady=(0, 6))
 
-        self.update_btn = ctk.CTkButton(tools_btn_box, text="Cập nhật yt-dlp", width=140, command=self._on_update_ytdlp)
+        self.update_btn = ctk.CTkButton(
+            tools_btn_box,
+            text="Cập nhật yt-dlp",
+            width=155,
+            fg_color=("#E2E8F0", "#334155"),
+            hover_color=("#CBD5E1", "#475569"),
+            text_color=("#0F172A", "#F8FAFC"),
+            command=self._on_update_ytdlp,
+        )
         self.update_btn.pack()
 
         self.update_status_label = ctk.CTkLabel(
@@ -857,6 +884,20 @@ class VeloGetApp(ctk.CTk):
                 height=22,
             ).pack(side="left", padx=3)
 
+        if self._available_update is not None:
+            ctk.CTkButton(
+                self._badges_frame,
+                text=f"Có bản mới v{self._available_update.version}",
+                font=ctk.CTkFont(size=10, weight="bold"),
+                fg_color="#EA580C",
+                hover_color="#C2410C",
+                text_color="#FFFFFF",
+                corner_radius=6,
+                height=22,
+                width=118,
+                command=self._on_app_update_clicked,
+            ).pack(side="left", padx=(6, 0))
+
     def _check_bootstrap_tools(self) -> None:
         missing = get_missing_components()
         if not missing:
@@ -911,6 +952,96 @@ class VeloGetApp(ctk.CTk):
             messagebox.showinfo(APP_NAME, msg)
         else:
             messagebox.showerror(APP_NAME, msg)
+
+    def _check_app_update(self, *, silent: bool) -> None:
+        if not silent:
+            self.app_update_btn.configure(state="disabled", text="Đang kiểm tra...")
+            self.update_status_label.configure(text="Đang kiểm tra bản mới trên GitHub...")
+
+        def worker() -> None:
+            try:
+                info = check_for_app_update(APP_VERSION)
+                self.after(0, lambda i=info, s=silent: self._on_app_update_checked(i, s))
+            except Exception as exc:
+                self.after(0, lambda e=str(exc), s=silent: self._on_app_update_check_failed(e, s))
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def _on_app_update_checked(self, info: Optional[AppUpdateInfo], silent: bool) -> None:
+        self._available_update = info
+        self._update_status_badges()
+        if info is not None:
+            self.app_update_btn.configure(
+                state="normal",
+                text=f"Cập nhật lên v{info.version}",
+                fg_color="#EA580C",
+                hover_color="#C2410C",
+            )
+            self.update_status_label.configure(
+                text=f"Đã có bản mới VeloGet v{info.version} trên GitHub — bấm nút để tự tải & cài đè."
+            )
+            if not silent:
+                self._prompt_and_install_update(info)
+        else:
+            self.app_update_btn.configure(
+                state="normal",
+                text="Kiểm tra cập nhật",
+                fg_color="#2563EB",
+                hover_color="#1D4ED8",
+            )
+            if not silent:
+                self.update_status_label.configure(text=f"Anh đang dùng bản mới nhất (v{APP_VERSION}).")
+                messagebox.showinfo(APP_NAME, f"Anh đang dùng bản mới nhất (v{APP_VERSION}).")
+
+    def _on_app_update_check_failed(self, err: str, silent: bool) -> None:
+        self.app_update_btn.configure(state="normal", text="Kiểm tra cập nhật")
+        if not silent:
+            self.update_status_label.configure(text=f"Không kiểm tra được cập nhật: {err[:120]}")
+            messagebox.showwarning(APP_NAME, f"Không kiểm tra được cập nhật:\n{err[:240]}")
+
+    def _on_app_update_clicked(self) -> None:
+        if self._available_update is not None:
+            self._prompt_and_install_update(self._available_update)
+        else:
+            self._check_app_update(silent=False)
+
+    def _prompt_and_install_update(self, info: AppUpdateInfo) -> None:
+        answer = messagebox.askyesno(
+            APP_NAME,
+            f"Đã có bản mới VeloGet v{info.version} (hiện tại v{APP_VERSION}).\n\n"
+            f"Cập nhật sẽ tự tải từ GitHub chính thức, kiểm tra mã SHA256, "
+            f"cài đè sạch (giữ nguyên cấu hình & lịch sử) và tự mở lại app.\n\n"
+            "Cập nhật ngay bây giờ?",
+        )
+        if not answer:
+            return
+
+        self.app_update_btn.configure(state="disabled", text="Đang tải bản mới...")
+        self.tabview.set("Cài đặt")
+
+        def on_prog(_pct: float, msg: str) -> None:
+            self.after(0, lambda m=msg: self._on_bootstrap_progress(m))
+
+        def worker() -> None:
+            try:
+                installer_path = download_and_verify_update(info, on_progress=on_prog)
+                self.after(0, lambda p=installer_path: self._finish_app_update(p))
+            except Exception as exc:
+                self.after(0, lambda e=str(exc): self._on_app_update_download_failed(e))
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def _finish_app_update(self, installer_path: Path) -> None:
+        try:
+            launch_installer(installer_path)
+            self._quit_app()
+        except Exception as exc:
+            self._on_app_update_download_failed(str(exc))
+
+    def _on_app_update_download_failed(self, err: str) -> None:
+        self.app_update_btn.configure(state="normal", text="Thử cập nhật lại")
+        self.update_status_label.configure(text=f"Lỗi cập nhật: {err[:140]}")
+        messagebox.showerror(APP_NAME, f"Không thể cập nhật VeloGet:\n{err[:300]}")
 
     def _on_update_ytdlp(self) -> None:
         self.update_btn.configure(state="disabled", text="Đang cập nhật...")

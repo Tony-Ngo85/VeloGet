@@ -1,7 +1,7 @@
 @echo off
 setlocal
 cd /d "%~dp0"
-set VERSION=1.1.1
+set VERSION=1.2.0
 
 echo === [1/4] Dong goi VeloGet All-in-One (--onedir --windowed, loai bo thu vien thua) ===
 if not exist assets\icon.ico (
@@ -49,7 +49,7 @@ copy /Y README.md dist\VeloGet\README.md >nul
 echo === [3/4] Tao thu muc release ===
 if not exist release mkdir release
 
-echo === [4/4] Dong goi bo cai VeloGet-Setup-v%VERSION%.exe (All-in-One) bang Inno Setup ===
+echo === [4/4] Dong goi bo cai VeloGet-Setup-v%VERSION%.exe + SHA256 ===
 set ISCC=
 if exist "%ProgramFiles(x86)%\Inno Setup 6\ISCC.exe" set "ISCC=%ProgramFiles(x86)%\Inno Setup 6\ISCC.exe"
 if not defined ISCC if exist "%LOCALAPPDATA%\Programs\Inno Setup 6\ISCC.exe" set "ISCC=%LOCALAPPDATA%\Programs\Inno Setup 6\ISCC.exe"
@@ -63,9 +63,11 @@ if defined ISCC (
         echo [LOI] Inno Setup that bai!
         exit /b 1
     )
+    powershell -NoProfile -Command "$h = (Get-FileHash 'release\VeloGet-Setup-v%VERSION%.exe' -Algorithm SHA256).Hash.ToLower(); Set-Content -Path 'release\VeloGet-Setup-v%VERSION%.exe.sha256' -Value ($h + '  VeloGet-Setup-v%VERSION%.exe') -NoNewline"
     echo.
     echo === HOAN TAT! ===
     echo Installer: release\VeloGet-Setup-v%VERSION%.exe
+    echo Checksum : release\VeloGet-Setup-v%VERSION%.exe.sha256
 ) else (
     echo [LOI] Chua cai Inno Setup 6!
     exit /b 1
