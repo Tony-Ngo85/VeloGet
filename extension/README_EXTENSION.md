@@ -7,8 +7,9 @@
 3. Bấm **Load unpacked** (Tải tiện ích đã giải nén).
 4. Chọn thư mục:
    ```text
-   E:\Code\VideoDownloader\extension
+   <thư mục cài VeloGet>\extension
    ```
+   *(Hoặc mở nhanh từ tab **Cài đặt** → **Mở gói Chrome / Edge / Cốc Cốc** trong VeloGet.)*
 5. Mở **VeloGet** (`run.bat` hoặc `python src\main.py`).
 6. Mở bất kỳ video nào trên **YouTube / Facebook / TikTok / Instagram / X** → sẽ thấy nút nổi **`VeloGet • Tải video`** ở góc trên khung video giống IDM!
 

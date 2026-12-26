@@ -81,18 +81,30 @@ class _BridgeRequestHandler(BaseHTTPRequestHandler):
             return
         self._send_json(404, {"ok": False, "error": "Not found"})
 
+    def _drain_small_body(self) -> None:
+        """Đọc bỏ body nhỏ chưa đọc trước khi trả 403 để tránh Windows TCP RST (WinError 10053)."""
+        try:
+            length = int(self.headers.get("Content-Length") or "0")
+            if 0 < length <= MAX_BODY_BYTES:
+                self.rfile.read(length)
+        except Exception:
+            pass
+
     def do_POST(self) -> None:  # noqa: N802
         if self.path != "/enqueue":
+            self._drain_small_body()
             self._send_json(404, {"ok": False, "error": "Not found"})
             return
 
         origin = self.headers.get("Origin")
         if not is_allowed_extension_origin(origin):
+            self._drain_small_body()
             self._send_json(403, {"ok": False, "error": "Origin not allowed"})
             return
 
         client_hdr = (self.headers.get("X-VeloGet-Client") or "").strip()
         if client_hdr != REQUIRED_CLIENT_HEADER:
+            self._drain_small_body()
             self._send_json(403, {"ok": False, "error": "Missing or invalid client header"})
             return
 

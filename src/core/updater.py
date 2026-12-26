@@ -119,6 +119,10 @@ def check_for_app_update(current_version: str) -> Optional[AppUpdateInfo]:
     if not installer_url:
         return None
 
+    # Bắt buộc bản phát hành có file checksum .sha256 để đảm bảo an toàn khi tự cập nhật
+    if not sha_url:
+        return None
+
     return AppUpdateInfo(
         version=tag.lstrip("vV"),
         tag_name=tag,
@@ -164,18 +168,24 @@ def download_and_verify_update(
                         f"Đang tải v{info.version}: {downloaded / (1024*1024):.1f}/{total / (1024*1024):.1f} MB",
                     )
 
-    if info.sha256_url and is_safe_update_url(info.sha256_url, require_repo_path=True):
-        if on_progress:
-            on_progress(99.0, "Đang kiểm tra mã bảo mật SHA256...")
-        sha_req = Request(info.sha256_url, headers={"User-Agent": "VeloGet-Updater/1.2"})
-        with urlopen(sha_req, timeout=20) as resp:
-            expected_text = resp.read().decode("utf-8").strip()
-        if not verify_sha256(dest, expected_text):
-            try:
-                dest.unlink()
-            except Exception:
-                pass
-            raise RuntimeError("Mã kiểm tra SHA256 không khớp — đã hủy cài đặt để bảo vệ máy.")
+    if not info.sha256_url or not is_safe_update_url(info.sha256_url, require_repo_path=True):
+        try:
+            dest.unlink()
+        except Exception:
+            pass
+        raise RuntimeError("Thiếu file mã kiểm tra SHA256 trên Release — đã hủy cài đặt để bảo vệ máy.")
+
+    if on_progress:
+        on_progress(99.0, "Đang kiểm tra mã bảo mật SHA256...")
+    sha_req = Request(info.sha256_url, headers={"User-Agent": "VeloGet-Updater/1.2"})
+    with urlopen(sha_req, timeout=20) as resp:
+        expected_text = resp.read().decode("utf-8").strip()
+    if not verify_sha256(dest, expected_text):
+        try:
+            dest.unlink()
+        except Exception:
+            pass
+        raise RuntimeError("Mã kiểm tra SHA256 không khớp — đã hủy cài đặt để bảo vệ máy.")
 
     if on_progress:
         on_progress(100.0, f"Đã tải xong v{info.version}, đang mở trình cập nhật...")
