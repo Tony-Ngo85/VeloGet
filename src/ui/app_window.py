@@ -25,6 +25,7 @@ from core.downloader import (
     fetch_playlist_entries,
     format_duration,
     is_playlist_url,
+    strip_playlist_params,
 )
 from core.history import HistoryItem, HistoryStore
 from core.local_bridge import LocalBridgeServer
@@ -612,7 +613,8 @@ class VeloGetApp(ctk.CTk):
             return
 
         title = self._last_info.title if (self._last_info and self._last_info.url == clean_url) else clean_url
-        self.queue_manager.add_task(url=clean_url, title=title, quality_key=quality_key)
+        single_url = strip_playlist_params(clean_url)
+        self.queue_manager.add_task(url=single_url, title=title, quality_key=quality_key)
         self.status_hint.configure(text="Đã thêm vào danh sách tải.")
         self._last_info = None
 
@@ -1098,7 +1100,9 @@ class VeloGetApp(ctk.CTk):
             self._enqueue_playlist(url, quality_key)
             return
         if quality_key:
-            self.queue_manager.add_task(url=url, title=url, quality_key=quality_key)
+            single_url = strip_playlist_params(url)
+            self.clipboard_watcher.ignore_url(single_url)
+            self.queue_manager.add_task(url=single_url, title=single_url, quality_key=quality_key)
             self.status_hint.configure(text=f"Đang tải [{quality_key.upper()}] từ trình duyệt.")
             return
         self.url_entry.delete(0, "end")

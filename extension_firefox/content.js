@@ -47,7 +47,14 @@
   function hasPlaylistParam(urlStr) {
     try {
       const u = new URL(urlStr);
-      return u.searchParams.has("list") || u.pathname.includes("/playlist");
+      if (u.pathname.includes("/playlist")) return true;
+      const listId = (u.searchParams.get("list") || "").trim();
+      if (!listId) return false;
+      // Bỏ qua YouTube Mix/Radio vô hạn (list=RD... hoặc start_radio=1)
+      if (listId.toUpperCase().startsWith("RD") || u.searchParams.has("start_radio")) {
+        return false;
+      }
+      return true;
     } catch {
       return false;
     }

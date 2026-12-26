@@ -7,7 +7,7 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable, List, Optional, Tuple
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import parse_qs, urlencode, urlparse, urlunparse
 
 import yt_dlp
 
@@ -120,13 +120,88 @@ def _build_format_selector(quality_key: str) -> str:
     )
 
 
+def strip_playlist_params(url: str) -> str:
+    """Cắt bỏ tham số playlist (list, index, start_radio) khi tải 1 video YouTube lẻ."""
+    try:
+        parsed = urlparse(url)
+        host = (parsed.hostname or "").lower().rstrip(".")
+        if not (host == "youtu.be" or host == "youtube.com" or host.endswith(".youtube.com")):
+            return url
+        if not parsed.query:
+            return url
+        qs = parse_qs(parsed.query, keep_blank_values=True)
+        removed = False
+        for key in ("list", "index", "start_radio", "playnext"):
+            if key in qs:
+                qs.pop(key, None)
+                removed = True
+        if not removed:
+            return url
+        new_query = urlencode(qs, doseq=True)
+        return urlunparse(parsed._replace(query=new_query))
+    except Exception:
+        return url
+
+
+def _extract_youtube_video_id(url: str) -> Optional[str]:
+    try:
+        parsed = urlparse(url)
+        host = (parsed.hostname or "").lower().rstrip(".")
+        if host == "youtu.be":
+            vid = (parsed.path or "").strip("/").split("/")[0]
+            return vid if vid else None
+        if host == "youtube.com" or host.endswith(".youtube.com"):
+            qs = parse_qs(parsed.query or "")
+            v = qs.get("v")
+            if v and v[0]:
+                return v[0]
+            parts = [p for p in (parsed.path or "").split("/") if p]
+            if len(parts) >= 2 and parts[0] in ("shorts", "live", "embed"):
+                return parts[1]
+    except Exception:
+        pass
+    return None
+
+
+def _cleanup_partial_files(out_dir: Path, video_id: Optional[str]) -> None:
+    """Dọn sạch các file tạm tải dở (.part, .ytdl, .aria2, .temp) của đúng video vừa hủy."""
+    if not video_id or not out_dir.is_dir():
+        return
+    marker = f"[{video_id}]"
+    temp_suffixes = (".part", ".ytdl", ".aria2", ".temp")
+    try:
+        for entry in out_dir.iterdir():
+            if not entry.is_file():
+                continue
+            if not is_path_within(out_dir, entry):
+                continue
+            name = entry.name
+            if marker not in name:
+                continue
+            if name.endswith(temp_suffixes) or ".part-" in name:
+                try:
+                    entry.unlink()
+                except Exception:
+                    pass
+    except Exception:
+        pass
+
+
 def is_playlist_url(url: str) -> bool:
+    """Trả True chỉ với Playlist hữu hạn thật; bỏ qua YouTube Mix/Radio vô hạn (list=RD...)."""
     try:
         parsed = urlparse(url)
         if "/playlist" in (parsed.path or "").lower():
             return True
         qs = parse_qs(parsed.query or "")
-        return bool(qs.get("list"))
+        list_vals = qs.get("list") or []
+        if not list_vals:
+            return False
+        list_id = str(list_vals[0]).strip()
+        # YouTube Mix / Auto-Radio luôn có list=RD... hoặc start_radio=1
+        if list_id.upper().startswith("RD") or qs.get("start_radio"):
+            return False
+        return True
     except Exception:
         return False
 
@@ -425,6 +500,10 @@ def download_media(
     if not ok:
         raise ValueError(reason)
 
+    if not allow_playlists:
+        url = strip_playlist_params(url)
+
+    video_id = _extract_youtube_video_id(url)
     out_dir = ensure_safe_output_dir(output_dir)
     event = cancel_event or threading.Event()
     ffmpeg_path = find_ffmpeg()
@@ -460,9 +539,11 @@ def download_media(
                 on_progress=on_progress,
             )
         except DownloadCancelled:
+            _cleanup_partial_files(out_dir, video_id)
             raise
         except Exception:
             if event.is_set():
+                _cleanup_partial_files(out_dir, video_id)
                 raise DownloadCancelled("Đã hủy theo yêu cầu người dùng.")
             if on_progress:
                 on_progress(
@@ -474,15 +555,19 @@ def download_media(
                     )
                 )
 
-    return _run_download_once(
-        url=url,
-        quality_key=quality_key,
-        out_dir=out_dir,
-        use_aria2c=False,
-        aria2c_path=None,
-        aria2c_connections=aria2c_connections,
-        ffmpeg_path=ffmpeg_path,
-        allow_playlists=allow_playlists,
-        cancel_event=event,
-        on_progress=on_progress,
-    )
+    try:
+        return _run_download_once(
+            url=url,
+            quality_key=quality_key,
+            out_dir=out_dir,
+            use_aria2c=False,
+            aria2c_path=None,
+            aria2c_connections=aria2c_connections,
+            ffmpeg_path=ffmpeg_path,
+            allow_playlists=allow_playlists,
+            cancel_event=event,
+            on_progress=on_progress,
+        )
+    except DownloadCancelled:
+        _cleanup_partial_files(out_dir, video_id)
+        raise

@@ -137,7 +137,9 @@ class DownloadQueueManager:
                 output_dir=task.output_dir,
                 use_aria2c=self._config.use_aria2c,
                 aria2c_connections=self._config.aria2c_connections,
-                allow_playlists=self._config.allow_playlists,
+                # Mỗi dòng trong Danh sách tải LUÔN chỉ tải đúng 1 video duy nhất.
+                # Tải Playlist đã được tách sẵn từng dòng từ trước.
+                allow_playlists=False,
                 cancel_event=task.cancel_event,
                 on_progress=on_progress,
             )
