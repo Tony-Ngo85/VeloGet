@@ -31,3 +31,7 @@ data/
 Thumbs.db
 *.log
 .env
+
+# Local workspace notes
+AGENTS.md
+SETUP_CHECKLIST.md
