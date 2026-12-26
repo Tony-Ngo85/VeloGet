@@ -1,7 +1,7 @@
 @echo off
 setlocal
 cd /d "%~dp0"
-set VERSION=1.2.1
+set VERSION=1.2.2
 
 echo === [1/4] Dong goi VeloGet All-in-One (--onedir --windowed, loai bo thu vien thua) ===
 if not exist assets\icon.ico (

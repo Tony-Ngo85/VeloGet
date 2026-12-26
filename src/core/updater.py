@@ -5,6 +5,8 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+import shutil
+import ssl
 import subprocess
 import sys
 import tempfile
@@ -83,6 +85,54 @@ def verify_sha256(file_path: Path, expected_hex: str) -> bool:
     return compute_sha256(file_path) == expected
 
 
+def _build_ssl_context() -> ssl.SSLContext:
+    """Tạo SSL context dùng bộ chứng chỉ certifi (tránh lỗi missing issuer trên PyInstaller Windows)."""
+    try:
+        import certifi
+
+        cafile = certifi.where()
+        if cafile and Path(cafile).is_file():
+            return ssl.create_default_context(cafile=cafile)
+    except Exception:
+        pass
+    return ssl.create_default_context()
+
+
+def _curl_download_fallback(url: str, dest: Path) -> None:
+    """Dự phòng bằng curl.exe có sẵn của Windows (dùng Windows Schannel native CA, vẫn bật SSL nghiêm ngặt)."""
+    curl = shutil.which("curl.exe") or shutil.which("curl")
+    if not curl:
+        raise RuntimeError("Không tìm thấy curl.exe dự phòng.")
+    cmd = [
+        curl,
+        "-fsSL",
+        "--proto",
+        "=https",
+        "--proto-redir",
+        "=https",
+        "--max-redirs",
+        "5",
+        "--max-time",
+        "180",
+        "-o",
+        str(dest),
+        url,
+    ]
+    res = subprocess.run(
+        cmd,
+        capture_output=True,
+        text=True,
+        shell=False,
+        creationflags=subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0,
+    )
+    if res.returncode != 0 or not dest.is_file():
+        raise RuntimeError(f"curl.exe tải thất bại: {(res.stderr or res.stdout).strip()[:200]}")
+
+
+def _urlopen_with_ssl(req: Request, timeout: int):
+    return urlopen(req, timeout=timeout, context=_build_ssl_context())
+
+
 def check_for_app_update(current_version: str) -> Optional[AppUpdateInfo]:
     """Kiểm tra bản phát hành mới nhất trên GitHub Releases của Tony-Ngo85/VeloGet."""
     if not is_safe_update_url(LATEST_RELEASE_API):
@@ -94,7 +144,7 @@ def check_for_app_update(current_version: str) -> Optional[AppUpdateInfo]:
             "Accept": "application/vnd.github+json",
         },
     )
-    with urlopen(req, timeout=15) as resp:
+    with _urlopen_with_ssl(req, timeout=15) as resp:
         data = json.loads(resp.read().decode("utf-8"))
 
     tag = str(data.get("tag_name") or "").strip()
@@ -147,26 +197,38 @@ def download_and_verify_update(
     dest = temp_dir / safe_name
 
     req = Request(info.download_url, headers={"User-Agent": "VeloGet-Updater/1.2"})
-    with urlopen(req, timeout=120) as resp:
-        final_url = resp.geturl()
-        if not is_safe_update_url(final_url):
-            raise ValueError(f"Redirect tới nguồn không được phép: {final_url}")
+    try:
+        with _urlopen_with_ssl(req, timeout=120) as resp:
+            final_url = resp.geturl()
+            if not is_safe_update_url(final_url):
+                raise ValueError(f"Redirect tới nguồn không được phép: {final_url}")
 
-        total = int(resp.headers.get("Content-Length") or "0")
-        downloaded = 0
-        with open(dest, "wb") as out:
-            while True:
-                chunk = resp.read(256 * 1024)
-                if not chunk:
-                    break
-                out.write(chunk)
-                downloaded += len(chunk)
-                if on_progress and total > 0:
-                    pct = min(99.0, downloaded / total * 100.0)
-                    on_progress(
-                        pct,
-                        f"Đang tải v{info.version}: {downloaded / (1024*1024):.1f}/{total / (1024*1024):.1f} MB",
-                    )
+            total = int(resp.headers.get("Content-Length") or "0")
+            downloaded = 0
+            with open(dest, "wb") as out:
+                while True:
+                    chunk = resp.read(256 * 1024)
+                    if not chunk:
+                        break
+                    out.write(chunk)
+                    downloaded += len(chunk)
+                    if on_progress and total > 0:
+                        pct = min(99.0, downloaded / total * 100.0)
+                        on_progress(
+                            pct,
+                            f"Đang tải v{info.version}: {downloaded / (1024*1024):.1f}/{total / (1024*1024):.1f} MB",
+                        )
+    except ssl.SSLError:
+        if on_progress:
+            on_progress(10.0, f"Đang tải v{info.version} qua Windows Schannel (SSL)...")
+        _curl_download_fallback(info.download_url, dest)
+    except Exception as exc:
+        if "CERTIFICATE_VERIFY_FAILED" in str(exc):
+            if on_progress:
+                on_progress(10.0, f"Đang tải v{info.version} qua Windows Schannel (SSL)...")
+            _curl_download_fallback(info.download_url, dest)
+        else:
+            raise
 
     if not info.sha256_url or not is_safe_update_url(info.sha256_url, require_repo_path=True):
         try:
@@ -178,8 +240,17 @@ def download_and_verify_update(
     if on_progress:
         on_progress(99.0, "Đang kiểm tra mã bảo mật SHA256...")
     sha_req = Request(info.sha256_url, headers={"User-Agent": "VeloGet-Updater/1.2"})
-    with urlopen(sha_req, timeout=20) as resp:
-        expected_text = resp.read().decode("utf-8").strip()
+    try:
+        with _urlopen_with_ssl(sha_req, timeout=20) as resp:
+            expected_text = resp.read().decode("utf-8").strip()
+    except Exception as exc:
+        if "CERTIFICATE_VERIFY_FAILED" in str(exc) or isinstance(exc, ssl.SSLError):
+            sha_tmp = temp_dir / "checksum.sha256"
+            _curl_download_fallback(info.sha256_url, sha_tmp)
+            expected_text = sha_tmp.read_text(encoding="utf-8").strip()
+            sha_tmp.unlink(missing_ok=True)
+        else:
+            raise
     if not verify_sha256(dest, expected_text):
         try:
             dest.unlink()

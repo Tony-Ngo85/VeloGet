@@ -14,6 +14,9 @@ from __future__ import annotations
 import json
 import re
 import shutil
+import ssl
+import subprocess
+import sys
 import zipfile
 from pathlib import Path
 from typing import Callable, Optional
@@ -61,17 +64,59 @@ def get_missing_components() -> list[str]:
     return missing
 
 
+def _build_ssl_context() -> ssl.SSLContext:
+    try:
+        import certifi
+
+        cafile = certifi.where()
+        if cafile and Path(cafile).is_file():
+            return ssl.create_default_context(cafile=cafile)
+    except Exception:
+        pass
+    return ssl.create_default_context()
+
+
+def _curl_download_fallback(url: str, dest: Path) -> None:
+    curl = shutil.which("curl.exe") or shutil.which("curl")
+    if not curl:
+        raise RuntimeError("Không tìm thấy curl.exe dự phòng.")
+    cmd = [
+        curl,
+        "-fsSL",
+        "--proto",
+        "=https",
+        "--proto-redir",
+        "=https",
+        "--max-redirs",
+        "5",
+        "--max-time",
+        "180",
+        "-o",
+        str(dest),
+        url,
+    ]
+    res = subprocess.run(
+        cmd,
+        capture_output=True,
+        text=True,
+        shell=False,
+        creationflags=subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0,
+    )
+    if res.returncode != 0 or not dest.is_file():
+        raise RuntimeError(f"curl.exe tải thất bại: {(res.stderr or res.stdout).strip()[:200]}")
+
+
 def resolve_release_asset_url(api_url: str, name_pattern: str) -> str:
     if not is_safe_download_url(api_url):
         raise ValueError(f"API URL không nằm trong allowlist HTTPS: {api_url}")
     req = Request(
         api_url,
         headers={
-            "User-Agent": "VeloGet/1.1.1",
+            "User-Agent": "VeloGet/1.2.2",
             "Accept": "application/vnd.github+json",
         },
     )
-    with urlopen(req, timeout=30) as resp:
+    with urlopen(req, timeout=30, context=_build_ssl_context()) as resp:
         data = json.loads(resp.read().decode("utf-8"))
     regex = re.compile(name_pattern)
     for asset in data.get("assets") or []:
@@ -118,30 +163,38 @@ def _download_file(
     if not is_safe_download_url(url):
         raise ValueError(f"URL tải không nằm trong allowlist HTTPS: {url}")
 
-    req = Request(url, headers={"User-Agent": "VeloGet/1.1.1"})
-    with urlopen(req, timeout=60) as resp:
-        final_url = resp.geturl()
-        if not is_safe_download_url(final_url):
-            raise ValueError(f"Redirect tới nguồn không được phép: {final_url}")
+    req = Request(url, headers={"User-Agent": "VeloGet/1.2.2"})
+    try:
+        with urlopen(req, timeout=60, context=_build_ssl_context()) as resp:
+            final_url = resp.geturl()
+            if not is_safe_download_url(final_url):
+                raise ValueError(f"Redirect tới nguồn không được phép: {final_url}")
 
-        total = int(resp.headers.get("Content-Length") or "0")
-        downloaded = 0
-        chunk_size = 256 * 1024
-        with open(dest, "wb") as out:
-            while True:
-                chunk = resp.read(chunk_size)
-                if not chunk:
-                    break
-                out.write(chunk)
-                downloaded += len(chunk)
-                if on_progress and total > 0:
-                    pct = min(99.0, downloaded / total * 100.0)
-                    mb_done = downloaded / (1024 * 1024)
-                    mb_total = total / (1024 * 1024)
-                    on_progress(pct, f"Đang tải {label}: {mb_done:.1f}/{mb_total:.1f} MB")
-                elif on_progress:
-                    mb_done = downloaded / (1024 * 1024)
-                    on_progress(0.0, f"Đang tải {label}: {mb_done:.1f} MB")
+            total = int(resp.headers.get("Content-Length") or "0")
+            downloaded = 0
+            chunk_size = 256 * 1024
+            with open(dest, "wb") as out:
+                while True:
+                    chunk = resp.read(chunk_size)
+                    if not chunk:
+                        break
+                    out.write(chunk)
+                    downloaded += len(chunk)
+                    if on_progress and total > 0:
+                        pct = min(99.0, downloaded / total * 100.0)
+                        mb_done = downloaded / (1024 * 1024)
+                        mb_total = total / (1024 * 1024)
+                        on_progress(pct, f"Đang tải {label}: {mb_done:.1f}/{mb_total:.1f} MB")
+                    elif on_progress:
+                        mb_done = downloaded / (1024 * 1024)
+                        on_progress(0.0, f"Đang tải {label}: {mb_done:.1f} MB")
+    except Exception as exc:
+        if "CERTIFICATE_VERIFY_FAILED" in str(exc) or isinstance(exc, ssl.SSLError):
+            if on_progress:
+                on_progress(10.0, f"Đang tải {label} qua Windows Schannel (SSL)...")
+            _curl_download_fallback(url, dest)
+        else:
+            raise
 
 
 def _clear_tool_cache() -> None:
