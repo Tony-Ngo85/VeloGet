@@ -13,6 +13,16 @@ if str(SRC_DIR) not in sys.path:
     sys.path.insert(0, str(SRC_DIR))
 
 
+def _set_windows_app_id() -> None:
+    """Khai báo AppUserModelID riêng để Taskbar Windows hiện đúng icon VeloGet (không hiện icon Python)."""
+    if sys.platform != "win32":
+        return
+    try:
+        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("TonyNgo85.VeloGet.Desktop.1")
+    except Exception:
+        pass
+
+
 def _acquire_single_instance_mutex():
     """Ngăn mở trùng nhiều bản VeloGet chạy ngầm cùng lúc trên Windows."""
     if sys.platform != "win32":
@@ -29,11 +39,12 @@ def _acquire_single_instance_mutex():
 
 
 def main() -> None:
+    _set_windows_app_id()
     mutex = _acquire_single_instance_mutex()
     if mutex is None:
         messagebox.showinfo(
             "VeloGet",
-            "VeloGet đang chạy sẵn. Hãy kiểm tra biểu tượng màu xanh ở góc phải thanh Taskbar.",
+            "VeloGet đang chạy sẵn. Hãy kiểm tra biểu tượng VeloGet ở góc phải thanh Taskbar.",
         )
         return
 

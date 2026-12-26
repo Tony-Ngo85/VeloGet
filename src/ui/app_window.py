@@ -41,6 +41,7 @@ from core.updater import (
     update_ytdlp,
 )
 from ui.tray import SystemTray
+from ui.update_dialog import UpdateDialog
 
 
 def _format_size(size_bytes: int) -> str:
@@ -67,9 +68,18 @@ class VeloGetApp(ctk.CTk):
 
         icon_path = get_app_root() / "assets" / "icon.ico"
         self._icon_path: Optional[Path] = icon_path if icon_path.is_file() else None
+        self._icon_photo = None
         if self._icon_path:
             try:
                 self.iconbitmap(str(self._icon_path))
+            except Exception:
+                pass
+            try:
+                from PIL import Image, ImageTk
+
+                img = Image.open(self._icon_path).convert("RGBA").resize((64, 64), Image.Resampling.LANCZOS)
+                self._icon_photo = ImageTk.PhotoImage(img)
+                self.wm_iconphoto(True, self._icon_photo)
             except Exception:
                 pass
 
@@ -79,6 +89,7 @@ class VeloGetApp(ctk.CTk):
         self._queue_widgets: Dict[int, dict] = {}
         self._available_update: Optional[AppUpdateInfo] = None
         self._prompted_update_versions: set[str] = set()
+        self._update_dialog: Optional[UpdateDialog] = None
 
         self.queue_manager = DownloadQueueManager(
             config=self.config_data,
@@ -119,7 +130,7 @@ class VeloGetApp(ctk.CTk):
         self.clipboard_watcher.prime_current()
         self._schedule_clipboard_poll()
         self.after(700, self._check_bootstrap_tools)
-        self.after(1500, self._schedule_periodic_update_check)
+        self.after(1000, self._schedule_periodic_update_check)
 
     # ------------------------------------------------------------------ UI Build
     def _build_ui(self) -> None:
@@ -958,8 +969,8 @@ class VeloGetApp(ctk.CTk):
 
     def _schedule_periodic_update_check(self) -> None:
         self._check_app_update(silent=True)
-        # Tự kiểm tra lại mỗi 6 giờ nếu app chạy nền dưới khay hệ thống
-        self.after(6 * 60 * 60 * 1000, self._schedule_periodic_update_check)
+        # Tự kiểm tra lại mỗi 15 phút (request JSON ~1 KB rất nhẹ)
+        self.after(15 * 60 * 1000, self._schedule_periodic_update_check)
 
     def _check_app_update(self, *, silent: bool) -> None:
         if not silent:
@@ -1024,16 +1035,15 @@ class VeloGetApp(ctk.CTk):
             self._check_app_update(silent=False)
 
     def _prompt_and_install_update(self, info: AppUpdateInfo) -> None:
-        self._restore_window()
-        answer = messagebox.askyesno(
-            APP_NAME,
-            f"Đã có bản mới VeloGet v{info.version} (hiện tại v{APP_VERSION}).\n\n"
-            f"Cập nhật sẽ tự tải từ GitHub chính thức, kiểm tra mã SHA256, "
-            f"cài đè sạch (giữ nguyên cấu hình & lịch sử) và tự mở lại app.\n\n"
-            "Cập nhật ngay bây giờ?",
+        if self._update_dialog and self._update_dialog.winfo_exists():
+            self._update_dialog.lift()
+            return
+        self._update_dialog = UpdateDialog(
+            master=self,
+            info=info,
+            on_update=self._start_update_download,
+            on_later=lambda: None,
         )
-        if answer:
-            self._start_update_download(info)
 
     def _start_update_download(self, info: AppUpdateInfo) -> None:
         self.app_update_btn.configure(state="disabled", text="Đang tải bản mới...")
