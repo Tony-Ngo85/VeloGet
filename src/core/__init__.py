@@ -2,4 +2,4 @@
 
 APP_NAME = "VeloGet"
 APP_TAGLINE = "Fast Video Downloader"
-APP_VERSION = "1.0.0"
+APP_VERSION = "1.1.0"

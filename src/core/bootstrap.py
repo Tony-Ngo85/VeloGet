@@ -1,0 +1,177 @@
+"""Tự kiểm tra & tải công cụ nền gọn nhẹ 1 lần duy nhất vào bin/.
+
+- ffmpeg.exe + ffprobe.exe (bản essentials từ GitHub GyanD/codexffmpeg)
+- deno.exe (JS runtime mặc định cho yt-dlp, nếu máy chưa có cả node lẫn deno)
+
+Bảo mật:
+- Chỉ tải qua HTTPS từ domain chính thức (allowlist).
+- Giải nén kiểm tra từng member path (chống Zip Slip / Path Traversal).
+- Chỉ trích xuất đúng các file .exe cần thiết vào thư mục bin/ của ứng dụng.
+"""
+
+from __future__ import annotations
+
+import shutil
+import threading
+import zipfile
+from pathlib import Path
+from typing import Callable, Optional
+from urllib.parse import urlparse
+from urllib.request import Request, urlopen
+
+from .config import get_app_root
+from .tools import find_deno, find_ffmpeg, find_ffprobe, find_node
+
+FFMPEG_ESSENTIALS_URL = (
+    "https://github.com/GyanD/codexffmpeg/releases/latest/download/ffmpeg-release-essentials.zip"
+)
+# Dùng bản release ổn định chính thức từ denoland/deno
+DENO_WINDOWS_ZIP_URL = (
+    "https://github.com/denoland/deno/releases/latest/download/deno-x86_64-pc-windows-msvc.zip"
+)
+
+ALLOWED_DOWNLOAD_HOSTS = {
+    "github.com",
+    "objects.githubusercontent.com",
+    "release-assets.githubusercontent.com",
+    "codeload.github.com",
+}
+
+
+def is_safe_download_url(url: str) -> bool:
+    try:
+        parsed = urlparse(url)
+        if parsed.scheme.lower() != "https":
+            return False
+        host = (parsed.hostname or "").lower().rstrip(".")
+        return host in ALLOWED_DOWNLOAD_HOSTS
+    except Exception:
+        return False
+
+
+def get_bin_dir() -> Path:
+    bin_dir = get_app_root() / "bin"
+    bin_dir.mkdir(parents=True, exist_ok=True)
+    return bin_dir
+
+
+def get_missing_components() -> list[str]:
+    missing: list[str] = []
+    if not find_ffmpeg() or not find_ffprobe():
+        missing.append("ffmpeg")
+    if not find_node() and not find_deno():
+        missing.append("deno")
+    return missing
+
+
+def extract_named_executables(zip_path: Path, target_dir: Path, wanted_names: set[str]) -> list[str]:
+    """Giải nén an toàn chỉ các file .exe nằm trong wanted_names (chống Zip Slip)."""
+    target_dir = target_dir.resolve()
+    target_dir.mkdir(parents=True, exist_ok=True)
+    extracted: list[str] = []
+    wanted_lower = {w.lower() for w in wanted_names}
+
+    with zipfile.ZipFile(zip_path, "r") as zf:
+        for info in zf.infolist():
+            if info.is_dir():
+                continue
+            member_name = info.filename.replace("\\", "/")
+            # Chặn đường dẫn tuyệt đối hoặc ..
+            if member_name.startswith("/") or ".." in member_name.split("/"):
+                continue
+            base = Path(member_name).name
+            if base.lower() not in wanted_lower:
+                continue
+            dest = (target_dir / base).resolve()
+            if dest.parent != target_dir:
+                continue
+            with zf.open(info, "r") as src, open(dest, "wb") as dst:
+                shutil.copyfileobj(src, dst)
+            extracted.append(base)
+
+    return extracted
+
+
+def _download_file(
+    url: str,
+    dest: Path,
+    label: str,
+    on_progress: Optional[Callable[[float, str], None]],
+) -> None:
+    if not is_safe_download_url(url):
+        raise ValueError(f"URL tải không nằm trong allowlist HTTPS: {url}")
+
+    req = Request(url, headers={"User-Agent": "VeloGet/1.1"})
+    with urlopen(req, timeout=60) as resp:
+        final_url = resp.geturl()
+        if not is_safe_download_url(final_url):
+            raise ValueError(f"Redirect tới nguồn không được phép: {final_url}")
+
+        total = int(resp.headers.get("Content-Length") or "0")
+        downloaded = 0
+        chunk_size = 256 * 1024
+        with open(dest, "wb") as out:
+            while True:
+                chunk = resp.read(chunk_size)
+                if not chunk:
+                    break
+                out.write(chunk)
+                downloaded += len(chunk)
+                if on_progress and total > 0:
+                    pct = min(99.0, downloaded / total * 100.0)
+                    mb_done = downloaded / (1024 * 1024)
+                    mb_total = total / (1024 * 1024)
+                    on_progress(pct, f"Đang tải {label}: {mb_done:.1f}/{mb_total:.1f} MB")
+                elif on_progress:
+                    mb_done = downloaded / (1024 * 1024)
+                    on_progress(0.0, f"Đang tải {label}: {mb_done:.1f} MB")
+
+
+def _clear_tool_cache() -> None:
+    from .tools import find_tool
+
+    find_tool.cache_clear()
+
+
+def ensure_runtime_tools(
+    on_progress: Optional[Callable[[float, str], None]] = None,
+) -> tuple[bool, str]:
+    """Tải các công cụ nền còn thiếu vào bin/ (chạy trong thread nền)."""
+    missing = get_missing_components()
+    if not missing:
+        return True, "Đã có đầy đủ công cụ nền (ffmpeg + JS runtime)."
+
+    bin_dir = get_bin_dir()
+    temp_dir = bin_dir / "_tmp"
+    temp_dir.mkdir(parents=True, exist_ok=True)
+    installed: list[str] = []
+
+    try:
+        if "ffmpeg" in missing:
+            zip_path = temp_dir / "ffmpeg-essentials.zip"
+            _download_file(FFMPEG_ESSENTIALS_URL, zip_path, "ffmpeg-essentials", on_progress)
+            if on_progress:
+                on_progress(99.0, "Đang giải nén ffmpeg & ffprobe...")
+            found = extract_named_executables(zip_path, bin_dir, {"ffmpeg.exe", "ffprobe.exe"})
+            if "ffmpeg.exe" not in found:
+                return False, "Không tìm thấy ffmpeg.exe trong gói tải về."
+            installed.extend(found)
+
+        if "deno" in missing:
+            zip_path = temp_dir / "deno.zip"
+            _download_file(DENO_WINDOWS_ZIP_URL, zip_path, "deno (JS runtime)", on_progress)
+            if on_progress:
+                on_progress(99.0, "Đang giải nén deno.exe...")
+            found = extract_named_executables(zip_path, bin_dir, {"deno.exe"})
+            if "deno.exe" not in found:
+                return False, "Không tìm thấy deno.exe trong gói tải về."
+            installed.extend(found)
+
+        _clear_tool_cache()
+        if on_progress:
+            on_progress(100.0, f"Hoàn tất cài đặt: {', '.join(installed)}")
+        return True, f"Đã cài xong: {', '.join(installed)}"
+    except Exception as exc:
+        return False, f"Lỗi tải công cụ nền: {exc}"
+    finally:
+        shutil.rmtree(temp_dir, ignore_errors=True)

@@ -60,10 +60,15 @@ def find_node() -> Optional[str]:
     return find_tool("node.exe")
 
 
+def find_deno() -> Optional[str]:
+    return find_tool("deno.exe")
+
+
 def get_tool_status() -> dict[str, Optional[str]]:
     return {
         "ffmpeg": find_ffmpeg(),
         "ffprobe": find_ffprobe(),
         "aria2c": find_aria2c(),
         "node": find_node(),
+        "deno": find_deno(),
     }

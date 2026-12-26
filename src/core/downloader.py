@@ -12,7 +12,7 @@ from urllib.parse import parse_qs, urlparse
 import yt_dlp
 
 from .security import ensure_safe_output_dir, is_path_within, sanitize_filename, validate_url
-from .tools import find_aria2c, find_ffmpeg, find_node
+from .tools import find_aria2c, find_deno, find_ffmpeg, find_node
 
 QUALITY_PRESETS = [
     ("Tốt nhất (Best)", "best"),
@@ -194,10 +194,14 @@ def _base_ydl_opts(*, allow_playlists: bool = False) -> dict:
         "fragment_retries": 3,
         "socket_timeout": 15,
     }
-    # Dùng Node.js (nếu có sẵn) + EJS solver để vượt n-challenge của YouTube,
-    # khắc phục lỗi HTTP 403 Forbidden và mở khóa đầy đủ độ phân giải 1080p/4K/MP3.
+    # Dùng deno hoặc node (ưu tiên deno nếu đặt sẵn trong bin/) + EJS solver để vượt
+    # n-challenge của YouTube, khắc phục lỗi HTTP 403 Forbidden trên mọi máy Windows.
+    deno_path = find_deno()
     node_path = find_node()
-    if node_path:
+    if deno_path:
+        opts["js_runtimes"] = {"deno": {"path": deno_path}}
+        opts["remote_components"] = ["ejs:github"]
+    elif node_path:
         opts["js_runtimes"] = {"node": {"path": node_path}}
         opts["remote_components"] = ["ejs:github"]
     return opts

@@ -13,6 +13,7 @@ import customtkinter as ctk
 
 from core import APP_NAME, APP_TAGLINE, APP_VERSION
 from core.autostart import is_autostart_enabled, set_autostart
+from core.bootstrap import ensure_runtime_tools, get_missing_components
 from core.clipboard_watch import ClipboardWatcher
 from core.config import AppConfig, get_app_root
 from core.downloader import (
@@ -107,6 +108,7 @@ class VeloGetApp(ctk.CTk):
         # Ghi nhận clipboard hiện tại rồi mới bắt đầu theo dõi
         self.clipboard_watcher.prime_current()
         self._schedule_clipboard_poll()
+        self.after(700, self._check_bootstrap_tools)
 
     # ------------------------------------------------------------------ UI Build
     def _build_ui(self) -> None:
@@ -475,22 +477,39 @@ class VeloGetApp(ctk.CTk):
         info_box.grid(row=11, column=0, columnspan=2, padx=12, pady=(10, 10), sticky="ew")
         info_box.grid_columnconfigure(0, weight=1)
 
-        ff_text = self.tool_status.get("ffmpeg") or "Chưa tìm thấy"
-        ar_text = self.tool_status.get("aria2c") or "Chưa tìm thấy"
-        ctk.CTkLabel(
+        ff_text = self.tool_status.get("ffmpeg") or "Chưa có (bấm Tải công cụ nền)"
+        ar_text = self.tool_status.get("aria2c") or "Chưa tìm thấy (dùng luồng gốc yt-dlp)"
+        js_text = self.tool_status.get("deno") or self.tool_status.get("node") or "Chưa có (bấm Tải công cụ nền)"
+        self.tools_info_label = ctk.CTkLabel(
             info_box,
             text=(
                 f"yt-dlp: v{get_ytdlp_version()}\n"
                 f"ffmpeg: {ff_text}\n"
+                f"JS runtime: {js_text}\n"
                 f"aria2c: {ar_text}"
             ),
             justify="left",
             font=ctk.CTkFont(size=11),
             anchor="w",
-        ).grid(row=0, column=0, padx=12, pady=(10, 6), sticky="w")
+        )
+        self.tools_info_label.grid(row=0, column=0, padx=12, pady=(10, 6), sticky="w")
 
-        self.update_btn = ctk.CTkButton(info_box, text="Cập nhật yt-dlp", width=140, command=self._on_update_ytdlp)
-        self.update_btn.grid(row=0, column=1, padx=12, pady=10, sticky="e")
+        tools_btn_box = ctk.CTkFrame(info_box, fg_color="transparent")
+        tools_btn_box.grid(row=0, column=1, padx=12, pady=10, sticky="e")
+
+        self.bootstrap_btn = ctk.CTkButton(
+            tools_btn_box,
+            text="Tải công cụ nền",
+            width=140,
+            fg_color=("#E2E8F0", "#334155"),
+            hover_color=("#CBD5E1", "#475569"),
+            text_color=("#0F172A", "#F8FAFC"),
+            command=self._start_bootstrap_download,
+        )
+        self.bootstrap_btn.pack(pady=(0, 6))
+
+        self.update_btn = ctk.CTkButton(tools_btn_box, text="Cập nhật yt-dlp", width=140, command=self._on_update_ytdlp)
+        self.update_btn.pack()
 
         self.update_status_label = ctk.CTkLabel(
             info_box,
@@ -837,6 +856,61 @@ class VeloGetApp(ctk.CTk):
                 corner_radius=6,
                 height=22,
             ).pack(side="left", padx=3)
+
+    def _check_bootstrap_tools(self) -> None:
+        missing = get_missing_components()
+        if not missing:
+            return
+        names = ", ".join(missing)
+        self.status_hint.configure(text=f"Thiếu công cụ nền: {names} — hãy tải 1 lần để dùng đầy đủ.")
+        answer = messagebox.askyesno(
+            APP_NAME,
+            f"Phát hiện máy chưa có công cụ nền: {names}.\n\n"
+            "VeloGet có thể tự tải 1 lần duy nhất từ GitHub chính thức (bản gọn nhẹ) "
+            "để ghép video 4K/1080p, xuất MP3 và tải YouTube không lỗi 403.\n\n"
+            "Anh có muốn tải ngay bây giờ không?",
+        )
+        if answer:
+            self._start_bootstrap_download()
+
+    def _start_bootstrap_download(self) -> None:
+        self.bootstrap_btn.configure(state="disabled", text="Đang tải...")
+        self.status_hint.configure(text="Đang chuẩn bị tải công cụ nền...")
+
+        def on_prog(pct: float, msg: str) -> None:
+            self.after(0, lambda m=msg: self._on_bootstrap_progress(m))
+
+        def worker() -> None:
+            ok, msg = ensure_runtime_tools(on_progress=on_prog)
+            self.after(0, lambda o=ok, m=msg: self._on_bootstrap_done(o, m))
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def _on_bootstrap_progress(self, msg: str) -> None:
+        self.status_hint.configure(text=msg)
+        self.update_status_label.configure(text=msg)
+
+    def _on_bootstrap_done(self, ok: bool, msg: str) -> None:
+        self.bootstrap_btn.configure(state="normal", text="Tải công cụ nền")
+        self.tool_status = get_tool_status()
+        self._update_status_badges()
+        ff_text = self.tool_status.get("ffmpeg") or "Chưa có (bấm Tải công cụ nền)"
+        ar_text = self.tool_status.get("aria2c") or "Chưa tìm thấy (dùng luồng gốc yt-dlp)"
+        js_text = self.tool_status.get("deno") or self.tool_status.get("node") or "Chưa có (bấm Tải công cụ nền)"
+        self.tools_info_label.configure(
+            text=(
+                f"yt-dlp: v{get_ytdlp_version()}\n"
+                f"ffmpeg: {ff_text}\n"
+                f"JS runtime: {js_text}\n"
+                f"aria2c: {ar_text}"
+            )
+        )
+        self.status_hint.configure(text=msg)
+        self.update_status_label.configure(text=msg)
+        if ok:
+            messagebox.showinfo(APP_NAME, msg)
+        else:
+            messagebox.showerror(APP_NAME, msg)
 
     def _on_update_ytdlp(self) -> None:
         self.update_btn.configure(state="disabled", text="Đang cập nhật...")
