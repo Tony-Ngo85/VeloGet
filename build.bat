@@ -1,9 +1,9 @@
 @echo off
 setlocal
 cd /d "%~dp0"
-set VERSION=1.1.0
+set VERSION=1.1.1
 
-echo === [1/4] Dong goi VeloGet sieu nhe (--onedir --windowed, loai bo thu vien thua) ===
+echo === [1/4] Dong goi VeloGet All-in-One (--onedir --windowed, loai bo thu vien thua) ===
 if not exist assets\icon.ico (
     set ICON_ARG=
 ) else (
@@ -34,13 +34,13 @@ if errorlevel 1 (
     exit /b 1
 )
 
-echo === [2/4] Copy tai nguyen nhe (assets, extension, README, aria2c) ===
+echo === [2/4] Tich hop day du bin\ (ffmpeg-essentials, ffprobe, aria2c, deno) ===
 if not exist dist\VeloGet\bin mkdir dist\VeloGet\bin
-if exist bin\aria2c.exe (
-    copy /Y bin\aria2c.exe dist\VeloGet\bin\aria2c.exe >nul
-) else (
-    if exist "%WINDIR%\System32\aria2c.exe" copy /Y "%WINDIR%\System32\aria2c.exe" dist\VeloGet\bin\aria2c.exe >nul
-)
+if exist bin\ffmpeg.exe copy /Y bin\ffmpeg.exe dist\VeloGet\bin\ffmpeg.exe >nul
+if exist bin\ffprobe.exe copy /Y bin\ffprobe.exe dist\VeloGet\bin\ffprobe.exe >nul
+if exist bin\aria2c.exe copy /Y bin\aria2c.exe dist\VeloGet\bin\aria2c.exe >nul
+if exist bin\deno.exe copy /Y bin\deno.exe dist\VeloGet\bin\deno.exe >nul
+
 xcopy /E /I /Y assets dist\VeloGet\assets >nul
 xcopy /E /I /Y extension dist\VeloGet\extension >nul
 xcopy /E /I /Y extension_firefox dist\VeloGet\extension_firefox >nul
@@ -49,7 +49,7 @@ copy /Y README.md dist\VeloGet\README.md >nul
 echo === [3/4] Tao thu muc release ===
 if not exist release mkdir release
 
-echo === [4/4] Dong goi bo cai VeloGet-Setup-v%VERSION%.exe bang Inno Setup ===
+echo === [4/4] Dong goi bo cai VeloGet-Setup-v%VERSION%.exe (All-in-One) bang Inno Setup ===
 set ISCC=
 if exist "%ProgramFiles(x86)%\Inno Setup 6\ISCC.exe" set "ISCC=%ProgramFiles(x86)%\Inno Setup 6\ISCC.exe"
 if not defined ISCC if exist "%LOCALAPPDATA%\Programs\Inno Setup 6\ISCC.exe" set "ISCC=%LOCALAPPDATA%\Programs\Inno Setup 6\ISCC.exe"
@@ -67,9 +67,7 @@ if defined ISCC (
     echo === HOAN TAT! ===
     echo Installer: release\VeloGet-Setup-v%VERSION%.exe
 ) else (
-    echo [CANH BAO] Chua cai Inno Setup 6 - bo qua tao Setup.exe.
-    if exist release\VeloGet-Light-v%VERSION%.zip del /Q release\VeloGet-Light-v%VERSION%.zip
-    powershell -NoProfile -Command "Compress-Archive -Path 'dist\VeloGet\*' -DestinationPath 'release\VeloGet-Light-v%VERSION%.zip' -CompressionLevel Optimal"
-    echo Zip nhe: release\VeloGet-Light-v%VERSION%.zip
+    echo [LOI] Chua cai Inno Setup 6!
+    exit /b 1
 )
 endlocal

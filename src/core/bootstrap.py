@@ -1,18 +1,19 @@
-"""Tự kiểm tra & tải công cụ nền gọn nhẹ 1 lần duy nhất vào bin/.
+"""Tự kiểm tra & tải công cụ nền dự phòng vào bin/ (dùng khi chạy bản không kèm bin/).
 
 - ffmpeg.exe + ffprobe.exe (bản essentials từ GitHub GyanD/codexffmpeg)
 - deno.exe (JS runtime mặc định cho yt-dlp, nếu máy chưa có cả node lẫn deno)
 
 Bảo mật:
 - Chỉ tải qua HTTPS từ domain chính thức (allowlist).
+- Tự phân giải URL asset mới nhất qua GitHub Releases API (tránh lỗi 404).
 - Giải nén kiểm tra từng member path (chống Zip Slip / Path Traversal).
-- Chỉ trích xuất đúng các file .exe cần thiết vào thư mục bin/ của ứng dụng.
 """
 
 from __future__ import annotations
 
+import json
+import re
 import shutil
-import threading
 import zipfile
 from pathlib import Path
 from typing import Callable, Optional
@@ -22,15 +23,11 @@ from urllib.request import Request, urlopen
 from .config import get_app_root
 from .tools import find_deno, find_ffmpeg, find_ffprobe, find_node
 
-FFMPEG_ESSENTIALS_URL = (
-    "https://github.com/GyanD/codexffmpeg/releases/latest/download/ffmpeg-release-essentials.zip"
-)
-# Dùng bản release ổn định chính thức từ denoland/deno
-DENO_WINDOWS_ZIP_URL = (
-    "https://github.com/denoland/deno/releases/latest/download/deno-x86_64-pc-windows-msvc.zip"
-)
+FFMPEG_RELEASE_API = "https://api.github.com/repos/GyanD/codexffmpeg/releases/latest"
+DENO_RELEASE_API = "https://api.github.com/repos/denoland/deno/releases/latest"
 
 ALLOWED_DOWNLOAD_HOSTS = {
+    "api.github.com",
     "github.com",
     "objects.githubusercontent.com",
     "release-assets.githubusercontent.com",
@@ -64,6 +61,27 @@ def get_missing_components() -> list[str]:
     return missing
 
 
+def resolve_release_asset_url(api_url: str, name_pattern: str) -> str:
+    if not is_safe_download_url(api_url):
+        raise ValueError(f"API URL không nằm trong allowlist HTTPS: {api_url}")
+    req = Request(
+        api_url,
+        headers={
+            "User-Agent": "VeloGet/1.1.1",
+            "Accept": "application/vnd.github+json",
+        },
+    )
+    with urlopen(req, timeout=30) as resp:
+        data = json.loads(resp.read().decode("utf-8"))
+    regex = re.compile(name_pattern)
+    for asset in data.get("assets") or []:
+        name = str(asset.get("name") or "")
+        url = str(asset.get("browser_download_url") or "")
+        if regex.search(name) and is_safe_download_url(url):
+            return url
+    raise RuntimeError(f"Không tìm thấy gói tải khớp '{name_pattern}' trên GitHub Releases.")
+
+
 def extract_named_executables(zip_path: Path, target_dir: Path, wanted_names: set[str]) -> list[str]:
     """Giải nén an toàn chỉ các file .exe nằm trong wanted_names (chống Zip Slip)."""
     target_dir = target_dir.resolve()
@@ -76,7 +94,6 @@ def extract_named_executables(zip_path: Path, target_dir: Path, wanted_names: se
             if info.is_dir():
                 continue
             member_name = info.filename.replace("\\", "/")
-            # Chặn đường dẫn tuyệt đối hoặc ..
             if member_name.startswith("/") or ".." in member_name.split("/"):
                 continue
             base = Path(member_name).name
@@ -101,7 +118,7 @@ def _download_file(
     if not is_safe_download_url(url):
         raise ValueError(f"URL tải không nằm trong allowlist HTTPS: {url}")
 
-    req = Request(url, headers={"User-Agent": "VeloGet/1.1"})
+    req = Request(url, headers={"User-Agent": "VeloGet/1.1.1"})
     with urlopen(req, timeout=60) as resp:
         final_url = resp.geturl()
         if not is_safe_download_url(final_url):
@@ -148,8 +165,11 @@ def ensure_runtime_tools(
 
     try:
         if "ffmpeg" in missing:
+            if on_progress:
+                on_progress(0.0, "Đang tìm bản ffmpeg-essentials mới nhất...")
+            ff_url = resolve_release_asset_url(FFMPEG_RELEASE_API, r"essentials_build\.zip$")
             zip_path = temp_dir / "ffmpeg-essentials.zip"
-            _download_file(FFMPEG_ESSENTIALS_URL, zip_path, "ffmpeg-essentials", on_progress)
+            _download_file(ff_url, zip_path, "ffmpeg-essentials", on_progress)
             if on_progress:
                 on_progress(99.0, "Đang giải nén ffmpeg & ffprobe...")
             found = extract_named_executables(zip_path, bin_dir, {"ffmpeg.exe", "ffprobe.exe"})
@@ -158,8 +178,11 @@ def ensure_runtime_tools(
             installed.extend(found)
 
         if "deno" in missing:
+            if on_progress:
+                on_progress(0.0, "Đang tìm bản deno mới nhất...")
+            deno_url = resolve_release_asset_url(DENO_RELEASE_API, r"^deno-x86_64-pc-windows-msvc\.zip$")
             zip_path = temp_dir / "deno.zip"
-            _download_file(DENO_WINDOWS_ZIP_URL, zip_path, "deno (JS runtime)", on_progress)
+            _download_file(deno_url, zip_path, "deno (JS runtime)", on_progress)
             if on_progress:
                 on_progress(99.0, "Đang giải nén deno.exe...")
             found = extract_named_executables(zip_path, bin_dir, {"deno.exe"})
