@@ -1,7 +1,7 @@
 (() => {
   const BTN_ATTR = "data-veloget-attached";
-  const MIN_WIDTH = 220;
-  const MIN_HEIGHT = 130;
+  const MIN_WIDTH = 260;
+  const MIN_HEIGHT = 150;
 
   const DOWNLOAD_SVG =
     '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">' +
@@ -31,16 +31,36 @@
 
   function resolveBestVideoUrl(videoEl) {
     const href = window.location.href;
-    if (location.hostname.includes("youtube.com")) {
+    const host = (location.hostname || "").toLowerCase();
+
+    // Các nền tảng lớn: luôn gửi URL trang/bài viết để yt-dlp chọn chất lượng tốt nhất (4K/1080p/MP3)
+    if (
+      host.includes("youtube.com") ||
+      host.includes("youtu.be") ||
+      host.includes("tiktok.com") ||
+      host.includes("instagram.com") ||
+      host.includes("vimeo.com")
+    ) {
       return href;
     }
-    const container = videoEl.closest("article, [role='article'], [data-e2e='recommend-list-item-container']");
-    if (container) {
-      const link = container.querySelector(
-        'a[href*="/videos/"], a[href*="/reel/"], a[href*="/watch"], a[href*="/video/"], a[href*="/status/"]'
-      );
-      if (link && link.href) return link.href;
+
+    if (host.includes("facebook.com") || host.includes("fb.watch") || host.includes("x.com") || host.includes("twitter.com")) {
+      const container = videoEl.closest("article, [role='article'], [data-e2e='recommend-list-item-container']");
+      if (container) {
+        const link = container.querySelector(
+          'a[href*="/videos/"], a[href*="/reel/"], a[href*="/watch"], a[href*="/video/"], a[href*="/status/"]'
+        );
+        if (link && link.href) return link.href;
+      }
+      return href;
     }
+
+    // Các trang web khác: ưu tiên link video trực tiếp (mp4/webm/m3u8/mov), bỏ qua blob:
+    const src = videoEl.currentSrc || videoEl.src || "";
+    if (/^https?:\/\//i.test(src) && /\.(mp4|webm|m3u8|mov)(\?|$)/i.test(src)) {
+      return src;
+    }
+
     return href;
   }
 

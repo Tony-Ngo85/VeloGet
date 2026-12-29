@@ -76,19 +76,25 @@ class TestLocalBridgeSecurity(unittest.TestCase):
         self.assertEqual(code, 403)
         self.assertEqual(self.received, [])
 
-    def test_rejects_ssrf_and_unknown_domain(self) -> None:
+    def test_rejects_ssrf_and_allows_public_video_url(self) -> None:
         ext_headers = {
             "Origin": "chrome-extension://abcdefghijklmnop",
             "X-VeloGet-Client": REQUIRED_CLIENT_HEADER,
         }
         for bad_url in (
             "http://127.0.0.1:8080/secret",
+            "http://192.168.1.1/cam.mp4",
             "file:///C:/Windows/win.ini",
-            "https://not-allowed.example/video",
         ):
             code, _ = self._request("POST", "/enqueue", {"url": bad_url}, ext_headers)
             self.assertEqual(code, 400, f"Expected 400 for {bad_url}")
         self.assertEqual(self.received, [])
+
+        # Trang web công khai ngoài allowlist vẫn được phép khi người dùng bấm nút nổi
+        pub_url = "https://example.com/videos/demo.mp4"
+        code, _ = self._request("POST", "/enqueue", {"url": pub_url}, ext_headers)
+        self.assertEqual(code, 200)
+        self.assertEqual(self.received, [(pub_url, None, False)])
 
     def test_accepts_valid_extension_request(self) -> None:
         url = "https://www.youtube.com/watch?v=dQw4w9WgXcQ"

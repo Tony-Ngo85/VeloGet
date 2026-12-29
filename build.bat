@@ -1,7 +1,7 @@
 @echo off
 setlocal
 cd /d "%~dp0"
-set VERSION=1.2.7
+set VERSION=1.2.8
 
 echo === [1/4] Dong goi VeloGet All-in-One (--onedir --windowed, loai bo thu vien thua) ===
 if not exist assets\icon.ico (
@@ -64,10 +64,13 @@ if defined ISCC (
         exit /b 1
     )
     powershell -NoProfile -Command "$h = (Get-FileHash 'release\VeloGet-Setup-v%VERSION%.exe' -Algorithm SHA256).Hash.ToLower(); Set-Content -Path 'release\VeloGet-Setup-v%VERSION%.exe.sha256' -Value ($h + '  VeloGet-Setup-v%VERSION%.exe') -NoNewline"
+    if exist release\veloget-firefox-extension-v%VERSION%.zip del /Q release\veloget-firefox-extension-v%VERSION%.zip
+    powershell -NoProfile -Command "Compress-Archive -Path 'extension_firefox\*' -DestinationPath 'release\veloget-firefox-extension-v%VERSION%.zip' -CompressionLevel Optimal"
     echo.
     echo === HOAN TAT! ===
     echo Installer: release\VeloGet-Setup-v%VERSION%.exe
     echo Checksum : release\VeloGet-Setup-v%VERSION%.exe.sha256
+    echo Firefox  : release\veloget-firefox-extension-v%VERSION%.zip
 ) else (
     echo [LOI] Chua cai Inno Setup 6!
     exit /b 1

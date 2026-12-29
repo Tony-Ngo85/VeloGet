@@ -1,5 +1,5 @@
 #define MyAppName "VeloGet"
-#define MyAppVersion "1.2.7"
+#define MyAppVersion "1.2.8"
 #define MyAppPublisher "Tony-Ngo85"
 #define MyAppExeName "VeloGet.exe"
 

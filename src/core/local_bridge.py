@@ -126,7 +126,9 @@ class _BridgeRequestHandler(BaseHTTPRequestHandler):
             return
 
         raw_url = data.get("url") if isinstance(data, dict) else None
-        ok, clean_url, reason = validate_url(raw_url or "", require_allowed_domain=True)
+        # Cho phép mọi URL công khai http/https khi chính người dùng bấm nút nổi Extension
+        # (vẫn chặn nghiêm ngặt SSRF, localhost, IP nội bộ, file://, UNC, user:pass, ký tự điều khiển)
+        ok, clean_url, reason = validate_url(raw_url or "", require_allowed_domain=False)
         if not ok:
             self._send_json(400, {"ok": False, "error": reason})
             return
