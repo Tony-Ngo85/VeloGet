@@ -34,8 +34,14 @@
     const host = (location.hostname || "").toLowerCase();
 
     // Các nền tảng lớn: luôn gửi URL trang/bài viết để yt-dlp chọn chất lượng tốt nhất (4K/1080p/MP3)
+    if (host.includes("youtube.com") || host.includes("youtube-nocookie.com")) {
+      const embedMatch = (location.pathname || "").match(/^\/embed\/([a-zA-Z0-9_-]{6,})/);
+      if (embedMatch) {
+        return `https://www.youtube.com/watch?v=${embedMatch[1]}`;
+      }
+      return href;
+    }
     if (
-      host.includes("youtube.com") ||
       host.includes("youtu.be") ||
       host.includes("tiktok.com") ||
       host.includes("instagram.com") ||

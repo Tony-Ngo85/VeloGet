@@ -1,7 +1,7 @@
 @echo off
 setlocal
 cd /d "%~dp0"
-set VERSION=1.3.0
+set VERSION=1.3.1
 
 echo === [1/4] Dong goi VeloGet All-in-One (--onedir --windowed, loai bo thu vien thua) ===
 if not exist assets\icon.ico (
@@ -65,7 +65,7 @@ if defined ISCC (
     )
     powershell -NoProfile -Command "$h = (Get-FileHash 'release\VeloGet-Setup-v%VERSION%.exe' -Algorithm SHA256).Hash.ToLower(); Set-Content -Path 'release\VeloGet-Setup-v%VERSION%.exe.sha256' -Value ($h + '  VeloGet-Setup-v%VERSION%.exe') -NoNewline"
     if exist release\veloget-firefox-extension-v%VERSION%.zip del /Q release\veloget-firefox-extension-v%VERSION%.zip
-    python -c "import zipfile; from pathlib import Path; src=Path('extension_firefox'); dst=Path('release/veloget-firefox-extension-v%VERSION%.zip'); zf=zipfile.ZipFile(dst,'w',zipfile.ZIP_DEFLATED); [zf.write(p, p.relative_to(src).as_posix()) for p in sorted(src.rglob('*')) if p.is_file()]; zf.close()"
+    python -c "import zipfile; from pathlib import Path; src=Path('extension_firefox'); dst=Path('release/veloget-firefox-extension-v%VERSION%.zip'); zf=zipfile.ZipFile(dst,'w',zipfile.ZIP_DEFLATED); [zf.write(p, p.relative_to(src).as_posix()) for p in sorted(src.rglob('*')) if p.is_file() and p.suffix.lower() != '.xpi']; zf.close()"
     echo.
     echo === HOAN TAT! ===
     echo Installer: release\VeloGet-Setup-v%VERSION%.exe
