@@ -1,5 +1,5 @@
 #define MyAppName "VeloGet"
-#define MyAppVersion "1.2.8"
+#define MyAppVersion "1.3.0"
 #define MyAppPublisher "Tony-Ngo85"
 #define MyAppExeName "VeloGet.exe"
 
@@ -37,3 +37,4 @@ Name: "{userstartup}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; IconFilen
 
 [Run]
 Filename: "{app}\{#MyAppExeName}"; Description: "Launch VeloGet now"; Flags: nowait postinstall skipifsilent
+Filename: "{autopf}\Mozilla Firefox\firefox.exe"; Parameters: """{app}\extension_firefox\veloget-firefox.xpi"""; Description: "Install VeloGet button in Firefox (1-click signed add-on)"; Flags: nowait postinstall skipifsilent; Check: FileExists(ExpandConstant('{autopf}\Mozilla Firefox\firefox.exe'))

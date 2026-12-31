@@ -454,15 +454,15 @@ class VeloGetApp(ctk.CTk):
         ext_box.grid_columnconfigure(0, weight=1)
         ctk.CTkLabel(
             ext_box,
-            text="Nút nổi trình duyệt (Extension): Chrome • Edge • Cốc Cốc • Firefox",
+            text="Nút nổi trình duyệt (Extension): Firefox (1 click) • Chrome • Edge • Cốc Cốc",
             font=ctk.CTkFont(size=12, weight="bold"),
             anchor="w",
         ).grid(row=0, column=0, columnspan=2, padx=12, pady=(10, 2), sticky="ew")
         ctk.CTkLabel(
             ext_box,
             text=(
-                "• Chrome / Edge / Cốc Cốc: mở trang extensions → Developer mode → Load unpacked → chọn thư mục extension/\n"
-                "• Firefox: mở about:debugging#/runtime/this-firefox → Load Temporary Add-on → chọn extension_firefox/manifest.json"
+                "• Firefox: đã ký chính chủ Mozilla — bấm nút bên dưới, Firefox tự hỏi 'Thêm tiện ích' (vĩnh viễn, không mất khi tắt máy).\n"
+                "• Chrome / Edge / Cốc Cốc: mở trang extensions → Developer mode → Load unpacked → chọn thư mục extension/."
             ),
             justify="left",
             font=ctk.CTkFont(size=11),
@@ -473,25 +473,25 @@ class VeloGetApp(ctk.CTk):
         ext_btns.grid(row=2, column=0, columnspan=2, padx=12, pady=(0, 10), sticky="w")
         ctk.CTkButton(
             ext_btns,
+            text="Cài cho Firefox (1 click)",
+            width=185,
+            height=30,
+            corner_radius=6,
+            font=ctk.CTkFont(size=12, weight="bold"),
+            fg_color="#2563EB",
+            hover_color="#1D4ED8",
+            command=self._install_firefox_addon,
+        ).pack(side="left", padx=(0, 8))
+        ctk.CTkButton(
+            ext_btns,
             text="Mở gói Chrome / Edge / Cốc Cốc",
             width=210,
-            height=28,
+            height=30,
             corner_radius=6,
             fg_color=("#E2E8F0", "#334155"),
             hover_color=("#CBD5E1", "#475569"),
             text_color=("#0F172A", "#F8FAFC"),
             command=lambda: self._open_extension_folder("extension"),
-        ).pack(side="left", padx=(0, 8))
-        ctk.CTkButton(
-            ext_btns,
-            text="Mở gói Firefox",
-            width=140,
-            height=28,
-            corner_radius=6,
-            fg_color=("#E2E8F0", "#334155"),
-            hover_color=("#CBD5E1", "#475569"),
-            text_color=("#0F172A", "#F8FAFC"),
-            command=lambda: self._open_extension_folder("extension_firefox"),
         ).pack(side="left")
 
         # Tools & Updater
@@ -847,6 +847,38 @@ class VeloGetApp(ctk.CTk):
             self.autostart_switch_var.set(is_autostart_enabled())
             messagebox.showwarning(APP_NAME, msg)
         self._save_settings()
+
+    def _install_firefox_addon(self) -> None:
+        """Mở file .xpi đã ký Mozilla trực tiếp bằng Firefox để hiện hộp thoại Add 1 click."""
+        import shutil
+
+        xpi_path = get_app_root() / "extension_firefox" / "veloget-firefox.xpi"
+        if not xpi_path.is_file():
+            self._open_extension_folder("extension_firefox")
+            return
+
+        candidates = [
+            shutil.which("firefox.exe"),
+            r"C:\Program Files\Mozilla Firefox\firefox.exe",
+            r"C:\Program Files (x86)\Mozilla Firefox\firefox.exe",
+            str(Path(os.environ.get("LOCALAPPDATA", "")) / "Mozilla Firefox" / "firefox.exe"),
+        ]
+        firefox_exe = next((p for p in candidates if p and Path(p).is_file()), None)
+        if firefox_exe:
+            try:
+                subprocess.Popen([firefox_exe, str(xpi_path)], shell=False)
+                self.status_hint.configure(text="Đã mở hộp thoại cài đặt trên Firefox — bấm 'Thêm / Add' để hoàn tất.")
+                return
+            except Exception as exc:
+                messagebox.showerror(APP_NAME, f"Không mở được Firefox: {exc}")
+                return
+
+        # Nếu không tìm thấy Firefox, mở Explorer chọn đúng file .xpi
+        self._reveal_file(str(xpi_path))
+        messagebox.showinfo(
+            APP_NAME,
+            "Không tìm thấy Firefox tự động. Hãy kéo thả file 'veloget-firefox.xpi' vừa mở vào cửa sổ Firefox để cài 1 click!",
+        )
 
     def _open_extension_folder(self, folder_name: str) -> None:
         target = get_app_root() / folder_name
