@@ -9,9 +9,9 @@
   user-select: none;
 }
 
-/* Gắn thẳng lên document.body theo tọa độ iframe -> không bao giờ bị overflow:hidden cắt mất */
+/* Gắn thẳng lên document.body bằng position:fixed -> không bao giờ bị overflow:hidden hoặc modal che cắt */
 .veloget-widget.veloget-floating-page {
-  position: absolute;
+  position: fixed;
   top: 0;
   left: 0;
   right: auto;
