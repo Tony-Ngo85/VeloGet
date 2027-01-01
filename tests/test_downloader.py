@@ -13,6 +13,7 @@ if str(SRC_DIR) not in sys.path:
 
 from core.downloader import (
     _build_format_selector,
+    _build_format_sort,
     _cleanup_partial_files,
     _describe_actual_quality,
     _extract_youtube_video_id,
@@ -68,9 +69,21 @@ class TestDownloaderIsolation(unittest.TestCase):
         self.assertIn("vcodec^=vp9", sel_1080)
         self.assertLess(sel_1080.index("avc1"), sel_1080.index("vp9"))
 
+        # 4K / 2K / Best tuyệt đối KHÔNG được đặt avc1 lên trước (vì YouTube chỉ có avc1 tối đa 1080p)
         sel_4k = _build_format_selector("4k")
         self.assertIn("height<=2160", sel_4k)
-        self.assertIn("vcodec^=avc1", sel_4k)
+        self.assertNotIn("vcodec^=avc1", sel_4k)
+        self.assertIn("vcodec^=vp09", sel_4k)
+        self.assertEqual(_build_format_sort("4k")[0], "res:2160")
+
+        sel_2k = _build_format_selector("1440p")
+        self.assertIn("height<=1440", sel_2k)
+        self.assertNotIn("vcodec^=avc1", sel_2k)
+        self.assertEqual(_build_format_sort("1440p")[0], "res:1440")
+
+        sel_best = _build_format_selector("best")
+        self.assertNotIn("vcodec^=avc1", sel_best)
+        self.assertEqual(_build_format_sort("best")[0], "res")
 
     def test_describe_actual_quality(self) -> None:
         self.assertEqual(

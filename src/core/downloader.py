@@ -96,8 +96,30 @@ def format_duration(seconds: int) -> str:
     return f"{m:02d}:{s:02d}"
 
 
+def _build_format_sort(quality_key: str) -> List[str]:
+    """Sắp xếp format yt-dlp: LUÔN ưu tiên ĐÚNG độ phân giải cao nhất TRƯỚC, rồi mới tới codec."""
+    key = (quality_key or "1080p").lower()
+    if key in ("m4a", "mp3"):
+        return ["abr", "asr"]
+    if key == "best":
+        return ["res", "vcodec:vp9.2", "vcodec:vp9", "vcodec:h264", "fps", "vbr", "abr"]
+    height_map = {
+        "4k": 2160,
+        "2160p": 2160,
+        "1440p": 1440,
+        "1080p": 1080,
+        "720p": 720,
+        "480p": 480,
+    }
+    height = height_map.get(key, 1080)
+    if height >= 1440:
+        # Trên 2K/4K (YouTube không có H.264), ưu tiên độ phân giải trước -> VP9 cực nét
+        return [f"res:{height}", "vcodec:vp9.2", "vcodec:vp9", "vcodec:h264", "fps", "vbr", "abr"]
+    return [f"res:{height}", "vcodec:h264", "vcodec:vp9", "fps", "vbr", "abr"]
+
+
 def _build_format_selector(quality_key: str) -> str:
-    """Ưu tiên H.264 (avc1) rồi VP9 — né AV1 bitrate thấp gây mờ & giật trên VLC/Windows.
+    """Chọn đúng độ phân giải yêu cầu, tránh bug avc1 1080p chặn mất 4K/2K VP9 trên YouTube.
 
     Tải trực tiếp luồng gốc (không encode lại) nên giữ nguyên tốc độ tối đa.
     """
@@ -107,10 +129,11 @@ def _build_format_selector(quality_key: str) -> str:
     if key == "mp3":
         return "bestaudio/best"
     if key == "best":
+        # KHÔNG đặt vcodec^=avc1 lên đầu vì YouTube chỉ có avc1 đến 1080p -> sẽ mất 4K/2K!
         return (
-            "bestvideo[vcodec^=avc1]+bestaudio[ext=m4a]/"
-            "bestvideo[vcodec^=vp9]+bestaudio/"
-            "bestvideo[vcodec^=vp09]+bestaudio/"
+            "bestvideo[vcodec^=vp09]+bestaudio[ext=m4a]/"
+            "bestvideo[vcodec^=vp9]+bestaudio[ext=m4a]/"
+            "bestvideo+bestaudio[ext=m4a]/"
             "bestvideo+bestaudio/best"
         )
     height_map = {
@@ -122,11 +145,19 @@ def _build_format_selector(quality_key: str) -> str:
         "480p": 480,
     }
     height = height_map.get(key, 1080)
+    if height >= 1440:
+        return (
+            f"bestvideo[height<={height}][vcodec^=vp09]+bestaudio[ext=m4a]/"
+            f"bestvideo[height<={height}][vcodec^=vp9]+bestaudio[ext=m4a]/"
+            f"bestvideo[height<={height}]+bestaudio[ext=m4a]/"
+            f"bestvideo[height<={height}]+bestaudio/"
+            f"best[height<={height}]/best"
+        )
     return (
         f"bestvideo[height<={height}][vcodec^=avc1]+bestaudio[ext=m4a]/"
         f"bestvideo[height<={height}][vcodec^=avc1]+bestaudio/"
-        f"bestvideo[height<={height}][vcodec^=vp9]+bestaudio/"
-        f"bestvideo[height<={height}][vcodec^=vp09]+bestaudio/"
+        f"bestvideo[height<={height}][vcodec^=vp09]+bestaudio[ext=m4a]/"
+        f"bestvideo[height<={height}][vcodec^=vp9]+bestaudio[ext=m4a]/"
         f"bestvideo[height<={height}]+bestaudio/"
         f"best[height<={height}]/best"
     )
@@ -395,6 +426,7 @@ def _run_download_once(
 ) -> DownloadResult:
     opts = _base_ydl_opts(allow_playlists=allow_playlists)
     opts["format"] = _build_format_selector(quality_key)
+    opts["format_sort"] = _build_format_sort(quality_key)
     opts["outtmpl"] = str(out_dir / "%(title).100B [%(id)s].%(ext)s")
 
     if ffmpeg_path:
