@@ -210,7 +210,33 @@ class VeloGetApp(ctk.CTk):
             segmented_button_unselected_hover_color=("#CBD5E1", "#334155"),
             text_color=("#1E293B", "#F8FAFC"),
         )
-        self.tabview.grid(row=1, column=0, padx=12, pady=(4, 10), sticky="nsew")
+        self.tabview.grid(row=1, column=0, padx=12, pady=(4, 2), sticky="nsew")
+
+        # Footer tác giả mảnh gọn sát đáy cửa sổ (hiện trên mọi tab)
+        footer = ctk.CTkFrame(self, fg_color="transparent", height=20)
+        footer.grid(row=2, column=0, padx=16, pady=(0, 5), sticky="ew")
+        footer.grid_columnconfigure(0, weight=1)
+        ctk.CTkLabel(
+            footer,
+            text=(
+                f"{APP_NAME} v{APP_VERSION}  •  Phát triển bởi Ngô Thanh Cường (Tony-Ngo85)  •  "
+                "Chỉ hỗ trợ tải nội dung công khai / cá nhân hợp pháp."
+            ),
+            font=ctk.CTkFont(size=10),
+            text_color=("#64748B", "#94A3B8"),
+            height=16,
+            anchor="w",
+        ).grid(row=0, column=0, sticky="w")
+        gh_link = ctk.CTkLabel(
+            footer,
+            text="GitHub",
+            font=ctk.CTkFont(size=10, weight="bold"),
+            text_color=("#2563EB", "#60A5FA"),
+            height=16,
+            cursor="hand2",
+        )
+        gh_link.grid(row=0, column=1, sticky="e")
+        gh_link.bind("<Button-1>", lambda _e: webbrowser.open("https://github.com/Tony-Ngo85/VeloGet"))
 
         self.tab_download = self.tabview.add("Tải xuống")
         self.tab_history = self.tabview.add("Lịch sử")
