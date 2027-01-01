@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "VeloGet — Video Downloader Button",
-  "version": "1.2.9",
+  "version": "1.2.11",
   "description": "Hiện nút nổi Tải về ▾ kiểu IDM trên mọi trang web có video công khai và gửi an toàn về ứng dụng VeloGet.",
   "permissions": [
     "activeTab"

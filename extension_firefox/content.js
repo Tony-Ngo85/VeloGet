@@ -29,24 +29,55 @@
     { key: "mp3", label: "Cả Playlist", tag: "MP3", playlist: true }
   ];
 
+  function extractEmbedVideoUrl(src) {
+    if (!src || typeof src !== "string") return "";
+    const ytMatch = src.match(/https?:\/\/(?:www\.)?(?:youtube\.com|youtube-nocookie\.com)\/embed\/([a-zA-Z0-9_-]{6,})/i);
+    if (ytMatch) return `https://www.youtube.com/watch?v=${ytMatch[1]}`;
+    const vimeoMatch = src.match(/https?:\/\/player\.vimeo\.com\/video\/(\d+)/i);
+    if (vimeoMatch) return `https://vimeo.com/${vimeoMatch[1]}`;
+    const dmMatch = src.match(/https?:\/\/(?:www\.)?dailymotion\.com\/embed\/video\/([a-zA-Z0-9]+)/i);
+    if (dmMatch) return `https://www.dailymotion.com/video/${dmMatch[1]}`;
+    return "";
+  }
+
+  function isKnownEmbedFrame() {
+    if (window.self === window.top) return false;
+    return Boolean(extractEmbedVideoUrl(window.location.href));
+  }
+
+  function isYouTubeInlinePreview(videoEl) {
+    const host = (location.hostname || "").toLowerCase();
+    if (!host.includes("youtube.com")) return false;
+    return Boolean(
+      videoEl.closest("#inline-preview-player, ytd-video-preview, ytd-rich-item-renderer #preview")
+    );
+  }
+
+  function resolveInlinePreviewUrl(videoEl) {
+    const previewContainer = videoEl.closest(
+      "ytd-video-preview, ytd-rich-item-renderer, ytd-video-renderer, ytd-grid-video-renderer, ytd-compact-video-renderer"
+    );
+    if (previewContainer) {
+      const link = previewContainer.querySelector(
+        'a#media-container-link[href*="/watch"], a#thumbnail[href*="/watch"], a[href*="/watch?v="], a[href*="/shorts/"]'
+      );
+      if (link && link.href) return link.href;
+    }
+    return window.location.href;
+  }
+
   function resolveBestVideoUrl(videoEl) {
     const href = window.location.href;
     const host = (location.hostname || "").toLowerCase();
 
-    // Các nền tảng lớn: luôn gửi URL trang/bài viết để yt-dlp chọn chất lượng tốt nhất (4K/1080p/MP3)
     if (host.includes("youtube.com") || host.includes("youtube-nocookie.com")) {
-      const embedMatch = (location.pathname || "").match(/^\/embed\/([a-zA-Z0-9_-]{6,})/);
-      if (embedMatch) {
-        return `https://www.youtube.com/watch?v=${embedMatch[1]}`;
-      }
+      const fromEmbed = extractEmbedVideoUrl(href);
+      if (fromEmbed) return fromEmbed;
+      if (isYouTubeInlinePreview(videoEl)) return resolveInlinePreviewUrl(videoEl);
       return href;
     }
-    if (
-      host.includes("youtu.be") ||
-      host.includes("tiktok.com") ||
-      host.includes("instagram.com") ||
-      host.includes("vimeo.com")
-    ) {
+
+    if (host.includes("youtu.be") || host.includes("tiktok.com") || host.includes("instagram.com") || host.includes("vimeo.com")) {
       return href;
     }
 
@@ -61,12 +92,10 @@
       return href;
     }
 
-    // Các trang web khác: ưu tiên link video trực tiếp (mp4/webm/m3u8/mov), bỏ qua blob:
     const src = videoEl.currentSrc || videoEl.src || "";
     if (/^https?:\/\//i.test(src) && /\.(mp4|webm|m3u8|mov)(\?|$)/i.test(src)) {
       return src;
     }
-
     return href;
   }
 
@@ -76,20 +105,27 @@
       if (u.pathname.includes("/playlist")) return true;
       const listId = (u.searchParams.get("list") || "").trim();
       if (!listId) return false;
-      // Bỏ qua YouTube Mix/Radio vô hạn (list=RD... hoặc start_radio=1)
-      if (listId.toUpperCase().startsWith("RD") || u.searchParams.has("start_radio")) {
-        return false;
-      }
+      if (listId.toUpperCase().startsWith("RD") || u.searchParams.has("start_radio")) return false;
       return true;
     } catch {
       return false;
     }
   }
 
-  function pickAnchorContainer(videoEl) {
-    const ytPlayer = videoEl.closest("#movie_player, ytd-player .html5-video-player");
-    if (ytPlayer) return ytPlayer;
-    return videoEl.parentElement || document.body;
+  function pickAnchorContainer(targetEl) {
+    if (targetEl instanceof HTMLVideoElement) {
+      if (isYouTubeInlinePreview(targetEl)) {
+        return targetEl.closest("#inline-preview-player, #player-container") || targetEl.parentElement;
+      }
+      const ytPlayer = targetEl.closest("#player, #movie_player, ytd-player .html5-video-player");
+      if (ytPlayer) {
+        // Trên trang watch YouTube, neo vào #player để nút nổi nằm NGOÀI viền trên không che video
+        const outer = targetEl.closest("ytd-watch-flexy #player");
+        if (outer) return outer;
+        return ytPlayer;
+      }
+    }
+    return targetEl.parentElement || document.body;
   }
 
   function setButtonState(btn, state, text) {
@@ -108,9 +144,9 @@
 
   document.addEventListener("click", () => closeAllMenus(null), true);
 
-  function populateMenu(menu, widget, btn, videoEl) {
+  function populateMenu(menu, widget, btn, getUrl) {
     menu.innerHTML = "";
-    const targetUrl = resolveBestVideoUrl(videoEl);
+    const targetUrl = getUrl();
     const items = hasPlaylistParam(targetUrl) ? BASE_OPTIONS.concat(PLAYLIST_OPTIONS) : BASE_OPTIONS;
 
     items.forEach((opt) => {
@@ -129,7 +165,7 @@
         ev.stopPropagation();
         widget.classList.remove("veloget-open");
 
-        const urlToSend = resolveBestVideoUrl(videoEl);
+        const urlToSend = getUrl();
         setButtonState(btn, "idle", "Đang gửi...");
 
         chrome.runtime.sendMessage(
@@ -155,31 +191,13 @@
     });
   }
 
-  function attachButtonToVideo(videoEl) {
-    if (!(videoEl instanceof HTMLVideoElement)) return;
-    if (videoEl.getAttribute(BTN_ATTR) === "1") return;
-
-    const rect = videoEl.getBoundingClientRect();
-    if (rect.width < MIN_WIDTH || rect.height < MIN_HEIGHT) return;
-
-    const container = pickAnchorContainer(videoEl);
-    if (!container || container.querySelector(".veloget-widget")) {
-      videoEl.setAttribute(BTN_ATTR, "1");
-      return;
-    }
-
-    const computedPos = window.getComputedStyle(container).position;
-    if (computedPos === "static") {
-      container.style.position = "relative";
-    }
-
+  function createWidget(modeClass, getUrl) {
     const widget = document.createElement("div");
-    widget.className = "veloget-widget";
+    widget.className = `veloget-widget ${modeClass}`.trim();
 
     const btn = document.createElement("button");
     btn.type = "button";
     btn.className = "veloget-float-btn";
-    btn.title = "Chọn chất lượng tải ngay bằng VeloGet";
     btn.innerHTML = `${DOWNLOAD_SVG}<span class="veloget-label">Tải về</span><span class="veloget-caret">▾</span>`;
 
     const menu = document.createElement("div");
@@ -190,29 +208,112 @@
       ev.stopPropagation();
       const willOpen = !widget.classList.contains("veloget-open");
       closeAllMenus(widget);
-      if (willOpen) {
-        // Dựng lại menu lúc bấm để luôn nhận đúng trạng thái ?list=... trên YouTube SPA
-        populateMenu(menu, widget, btn, videoEl);
-      }
+      if (willOpen) populateMenu(menu, widget, btn, getUrl);
       widget.classList.toggle("veloget-open", willOpen);
     });
 
-    menu.addEventListener("click", (ev) => {
-      ev.stopPropagation();
-    });
-
+    menu.addEventListener("click", (ev) => ev.stopPropagation());
     widget.appendChild(btn);
     widget.appendChild(menu);
+    return widget;
+  }
+
+  function ensurePositioned(container) {
+    const pos = window.getComputedStyle(container).position;
+    if (pos === "static") container.style.position = "relative";
+  }
+
+  function attachButtonToVideo(videoEl) {
+    if (!(videoEl instanceof HTMLVideoElement)) return;
+    if (videoEl.getAttribute(BTN_ATTR) === "1") return;
+    // Bỏ qua nếu đây là iframe YouTube/Vimeo/Dailymotion đã được trang ngoài gắn nút bên trên
+    if (isKnownEmbedFrame()) return;
+
+    const rect = videoEl.getBoundingClientRect();
+    if (rect.width < MIN_WIDTH || rect.height < MIN_HEIGHT) return;
+
+    const container = pickAnchorContainer(videoEl);
+    if (!container || container.querySelector(".veloget-widget")) {
+      videoEl.setAttribute(BTN_ATTR, "1");
+      return;
+    }
+
+    ensurePositioned(container);
+
+    let modeClass = "veloget-above";
+    if (isYouTubeInlinePreview(videoEl)) {
+      modeClass = "veloget-preview";
+    } else if (window.self !== window.top) {
+      modeClass = "veloget-embed";
+    } else if (container.getBoundingClientRect().top < 40) {
+      // Nếu sát mép trên trình duyệt thì lùi xuống trong khung để không bị khuất
+      modeClass = "veloget-preview";
+    }
+
+    const widget = createWidget(modeClass, () => resolveBestVideoUrl(videoEl));
     container.appendChild(widget);
     videoEl.setAttribute(BTN_ATTR, "1");
   }
 
-  function scanVideos() {
-    document.querySelectorAll("video").forEach(attachButtonToVideo);
+  const trackedFloatingWidgets = [];
+
+  function updateFloatingPositions() {
+    for (let i = trackedFloatingWidgets.length - 1; i >= 0; i--) {
+      const entry = trackedFloatingWidgets[i];
+      const { el, widget } = entry;
+      if (!document.documentElement.contains(el)) {
+        widget.remove();
+        trackedFloatingWidgets.splice(i, 1);
+        continue;
+      }
+      const rect = el.getBoundingClientRect();
+      if (rect.width < MIN_WIDTH || rect.height < MIN_HEIGHT) {
+        widget.style.display = "none";
+        continue;
+      }
+      widget.style.display = "block";
+      const widgetW = widget.offsetWidth || 92;
+      const topPx = Math.max(4, rect.top + window.scrollY - 34);
+      const leftPx = Math.max(4, rect.right + window.scrollX - widgetW);
+      widget.style.top = `${topPx}px`;
+      widget.style.left = `${leftPx}px`;
+    }
   }
 
-  scanVideos();
-  const observer = new MutationObserver(() => scanVideos());
+  function attachButtonToEmbedIframe(iframeEl) {
+    if (window.self !== window.top) return;
+    if (!(iframeEl instanceof HTMLIFrameElement)) return;
+    if (iframeEl.getAttribute(BTN_ATTR) === "1") return;
+
+    const embedUrl = extractEmbedVideoUrl(iframeEl.src || iframeEl.getAttribute("data-src") || "");
+    if (!embedUrl) return;
+
+    const rect = iframeEl.getBoundingClientRect();
+    if (rect.width < MIN_WIDTH || rect.height < MIN_HEIGHT) return;
+
+    // Gắn thẳng lên document.body theo tọa độ tuyệt đối của iframe để KHÔNG thẻ cha overflow:hidden nào cắt được
+    const widget = createWidget("veloget-floating-page", () =>
+      extractEmbedVideoUrl(iframeEl.src || iframeEl.getAttribute("data-src") || "") || embedUrl
+    );
+    document.body.appendChild(widget);
+    trackedFloatingWidgets.push({ el: iframeEl, widget });
+    iframeEl.setAttribute(BTN_ATTR, "1");
+    updateFloatingPositions();
+  }
+
+  window.addEventListener("scroll", updateFloatingPositions, { passive: true });
+  window.addEventListener("resize", updateFloatingPositions, { passive: true });
+
+  function scanMedia() {
+    document.querySelectorAll("video").forEach(attachButtonToVideo);
+    if (window.self === window.top) {
+      document.querySelectorAll("iframe").forEach(attachButtonToEmbedIframe);
+      updateFloatingPositions();
+    }
+  }
+
+  scanMedia();
+  const observer = new MutationObserver(() => scanMedia());
   observer.observe(document.documentElement, { childList: true, subtree: true });
-  setInterval(scanVideos, 1500);
+  setInterval(scanMedia, 1500);
 })();

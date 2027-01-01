@@ -5,9 +5,11 @@ from __future__ import annotations
 import os
 import subprocess
 import threading
+import webbrowser
 from pathlib import Path
 from tkinter import filedialog, messagebox
 from typing import Dict, List, Optional
+from urllib.parse import urlparse
 
 import customtkinter as ctk
 
@@ -55,6 +57,19 @@ def _format_size(size_bytes: int) -> str:
     return f"{val:.1f} TB"
 
 
+def _short_display_title(title: str, max_len: int = 76) -> str:
+    text = str(title or "").strip()
+    if text.startswith(("http://", "https://")):
+        try:
+            p = urlparse(text)
+            host = (p.hostname or "").replace("www.", "")
+            path = (p.path or "") + (f"?{p.query}" if p.query else "")
+            text = f"{host}{path}"
+        except Exception:
+            pass
+    return text if len(text) <= max_len else text[: max_len - 3] + "..."
+
+
 class VeloGetApp(ctk.CTk):
     def __init__(self) -> None:
         super().__init__()
@@ -68,20 +83,14 @@ class VeloGetApp(ctk.CTk):
 
         icon_path = get_app_root() / "assets" / "icon.ico"
         self._icon_path: Optional[Path] = icon_path if icon_path.is_file() else None
-        self._icon_photo = None
+        self._hicon_big = None
+        self._hicon_small = None
         if self._icon_path:
             try:
-                self.iconbitmap(str(self._icon_path))
+                self.iconbitmap(default=str(self._icon_path))
             except Exception:
                 pass
-            try:
-                from PIL import Image, ImageTk
-
-                img = Image.open(self._icon_path).convert("RGBA").resize((64, 64), Image.Resampling.LANCZOS)
-                self._icon_photo = ImageTk.PhotoImage(img)
-                self.wm_iconphoto(True, self._icon_photo)
-            except Exception:
-                pass
+            self.after(50, self._apply_native_windows_icons)
 
         self.history_store = HistoryStore()
         self.tool_status = get_tool_status()
@@ -132,6 +141,36 @@ class VeloGetApp(ctk.CTk):
         self.after(700, self._check_bootstrap_tools)
         self.after(1000, self._schedule_periodic_update_check)
 
+    def _apply_native_windows_icons(self) -> None:
+        """Gắn đúng icon đa kích thước từ .ico qua Win32 WM_SETICON để Taskbar sắc nét chuẩn DPI."""
+        if not self._icon_path or os.name != "nt":
+            return
+        try:
+            import ctypes
+
+            user32 = ctypes.windll.user32
+            hwnd = user32.GetAncestor(self.winfo_id(), 2) or self.winfo_id()  # GA_ROOT = 2
+            IMAGE_ICON = 1
+            LR_LOADFROMFILE = 0x0010
+            WM_SETICON = 0x0080
+            ICON_SMALL = 0
+            ICON_BIG = 1
+            cx_big = user32.GetSystemMetrics(11) or 32   # SM_CXICON
+            cy_big = user32.GetSystemMetrics(12) or 32   # SM_CYICON
+            cx_sml = user32.GetSystemMetrics(49) or 16   # SM_CXSMICON
+            cy_sml = user32.GetSystemMetrics(50) or 16   # SM_CYSMICON
+
+            h_big = user32.LoadImageW(None, str(self._icon_path), IMAGE_ICON, cx_big, cy_big, LR_LOADFROMFILE)
+            h_sml = user32.LoadImageW(None, str(self._icon_path), IMAGE_ICON, cx_sml, cy_sml, LR_LOADFROMFILE)
+            if h_big:
+                self._hicon_big = h_big
+                user32.SendMessageW(hwnd, WM_SETICON, ICON_BIG, h_big)
+            if h_sml:
+                self._hicon_small = h_sml
+                user32.SendMessageW(hwnd, WM_SETICON, ICON_SMALL, h_sml)
+        except Exception:
+            pass
+
     # ------------------------------------------------------------------ UI Build
     def _build_ui(self) -> None:
         self.grid_columnconfigure(0, weight=1)
@@ -160,12 +199,16 @@ class VeloGetApp(ctk.CTk):
         self._badges_frame = ctk.CTkFrame(header, fg_color="transparent")
         self._badges_frame.grid(row=0, column=2, padx=16, pady=10, sticky="e")
 
-        # Main Tabs (gọn, sát lề)
+        # Main Tabs (gọn, sát lề, đồng bộ màu phẳng Light/Dark)
         self.tabview = ctk.CTkTabview(
             self,
             corner_radius=10,
+            segmented_button_fg_color=("#E2E8F0", "#1E293B"),
             segmented_button_selected_color="#2563EB",
             segmented_button_selected_hover_color="#1D4ED8",
+            segmented_button_unselected_color=("#E2E8F0", "#1E293B"),
+            segmented_button_unselected_hover_color=("#CBD5E1", "#334155"),
+            text_color=("#1E293B", "#F8FAFC"),
         )
         self.tabview.grid(row=1, column=0, padx=12, pady=(4, 10), sticky="nsew")
 
@@ -351,214 +394,337 @@ class VeloGetApp(ctk.CTk):
     def _build_settings_tab(self) -> None:
         tab = self.tab_settings
         tab.grid_columnconfigure(0, weight=1)
-
-        scroll = ctk.CTkScrollableFrame(tab, corner_radius=10)
-        scroll.grid(row=0, column=0, padx=8, pady=6, sticky="nsew")
         tab.grid_rowconfigure(0, weight=1)
-        scroll.grid_columnconfigure(1, weight=1)
 
-        # Thư mục tải
-        ctk.CTkLabel(scroll, text="Thư mục lưu mặc định", font=ctk.CTkFont(weight="bold")).grid(
-            row=0, column=0, padx=12, pady=(12, 6), sticky="w"
-        )
-        dir_frame = ctk.CTkFrame(scroll, fg_color="transparent")
-        dir_frame.grid(row=1, column=0, columnspan=2, padx=12, pady=(0, 12), sticky="ew")
-        dir_frame.grid_columnconfigure(0, weight=1)
-        self.dir_var = ctk.StringVar(value=self.config_data.download_dir)
-        ctk.CTkEntry(dir_frame, textvariable=self.dir_var, state="readonly").grid(
-            row=0, column=0, padx=(0, 8), sticky="ew"
-        )
-        ctk.CTkButton(dir_frame, text="Chọn thư mục", width=115, command=self._choose_download_dir).grid(
-            row=0, column=1
-        )
+        page = ctk.CTkFrame(tab, corner_radius=10, fg_color="transparent")
+        page.grid(row=0, column=0, padx=8, pady=(4, 6), sticky="nsew")
+        page.grid_columnconfigure(0, weight=1)
+        # Spacer mềm giữa Extension và Footer để footer luôn neo gọn sát đáy cửa sổ
+        page.grid_rowconfigure(3, weight=1)
 
-        # Clipboard switch
-        self.clipboard_switch_var = ctk.BooleanVar(value=self.config_data.clipboard_watch_enabled)
-        ctk.CTkSwitch(
-            scroll,
-            text="Tự bắt link video từ Clipboard (chỉ domain an toàn, không tự tải ngầm)",
-            variable=self.clipboard_switch_var,
-            command=self._save_settings,
-        ).grid(row=2, column=0, columnspan=2, padx=12, pady=8, sticky="w")
+        card_style = {
+            "corner_radius": 8,
+            "fg_color": ("#FFFFFF", "#1E293B"),
+            "border_width": 1,
+            "border_color": ("#E2E8F0", "#334155"),
+            "height": 0,
+        }
 
-        # aria2c switch
-        self.aria2c_switch_var = ctk.BooleanVar(value=self.config_data.use_aria2c)
-        ctk.CTkSwitch(
-            scroll,
-            text="Tăng tốc tải đa kết nối bằng aria2c (tự fallback về yt-dlp gốc nếu lỗi)",
-            variable=self.aria2c_switch_var,
-            command=self._save_settings,
-        ).grid(row=3, column=0, columnspan=2, padx=12, pady=8, sticky="w")
+        # Hàng 0: Trái = Thư mục lưu mặc định | Phải = Công cụ & 3 nút cập nhật (gọn góc trên phải)
+        top_row = ctk.CTkFrame(page, fg_color="transparent", height=0)
+        top_row.grid(row=0, column=0, pady=(0, 8), sticky="ew")
+        top_row.grid_columnconfigure(0, weight=1)
+        top_row.grid_columnconfigure(1, weight=0)
 
-        # Minimize to tray
-        self.tray_switch_var = ctk.BooleanVar(value=self.config_data.minimize_to_tray)
-        ctk.CTkSwitch(
-            scroll,
-            text="Thu gọn xuống khay hệ thống khi bấm nút đóng (X)",
-            variable=self.tray_switch_var,
-            command=self._save_settings,
-        ).grid(row=4, column=0, columnspan=2, padx=12, pady=8, sticky="w")
-
-        # Allow playlists
-        self.playlist_switch_var = ctk.BooleanVar(value=self.config_data.allow_playlists)
-        ctk.CTkSwitch(
-            scroll,
-            text="Cho phép tải cả danh sách phát YouTube (Playlist — tự gom vào thư mục con)",
-            variable=self.playlist_switch_var,
-            command=self._save_settings,
-        ).grid(row=5, column=0, columnspan=2, padx=12, pady=8, sticky="w")
-
-        # Start with Windows
-        self.autostart_switch_var = ctk.BooleanVar(value=is_autostart_enabled())
-        ctk.CTkSwitch(
-            scroll,
-            text="Tự khởi động VeloGet cùng Windows (shortcut thư mục Startup, không đụng registry)",
-            variable=self.autostart_switch_var,
-            command=self._on_autostart_toggled,
-        ).grid(row=6, column=0, columnspan=2, padx=12, pady=8, sticky="w")
-
-        # Số kết nối aria2c & song song
-        ctk.CTkLabel(scroll, text="Số kết nối aria2c mỗi file:").grid(row=7, column=0, padx=12, pady=8, sticky="w")
-        self.conns_var = ctk.StringVar(value=str(self.config_data.aria2c_connections))
-        ctk.CTkOptionMenu(
-            scroll,
-            values=["2", "4", "8", "12", "16"],
-            variable=self.conns_var,
-            width=120,
-            command=lambda _v: self._save_settings(),
-        ).grid(row=7, column=1, padx=12, pady=8, sticky="w")
-
-        ctk.CTkLabel(scroll, text="Số video tải song song:").grid(row=8, column=0, padx=12, pady=8, sticky="w")
-        self.parallel_var = ctk.StringVar(value=str(self.config_data.max_concurrent_downloads))
-        ctk.CTkOptionMenu(
-            scroll,
-            values=["1", "2", "3", "4"],
-            variable=self.parallel_var,
-            width=120,
-            command=lambda _v: self._save_settings(),
-        ).grid(row=8, column=1, padx=12, pady=8, sticky="w")
-
-        ctk.CTkLabel(scroll, text="Giao diện (Theme):").grid(row=9, column=0, padx=12, pady=8, sticky="w")
-        self.theme_var = ctk.StringVar(value=self.config_data.theme_mode)
-        ctk.CTkOptionMenu(
-            scroll,
-            values=["System", "Light", "Dark"],
-            variable=self.theme_var,
-            width=120,
-            command=self._on_theme_changed,
-        ).grid(row=9, column=1, padx=12, pady=8, sticky="w")
-
-        # Extension helper box
-        ext_box = ctk.CTkFrame(scroll, corner_radius=8)
-        ext_box.grid(row=10, column=0, columnspan=2, padx=12, pady=(14, 6), sticky="ew")
-        ext_box.grid_columnconfigure(0, weight=1)
+        # Card trái: Thư mục lưu mặc định
+        dir_card = ctk.CTkFrame(top_row, **card_style)
+        dir_card.grid(row=0, column=0, padx=(0, 6), sticky="nsew")
+        dir_card.grid_columnconfigure(0, weight=1)
         ctk.CTkLabel(
-            ext_box,
-            text="Nút nổi trình duyệt (Extension): Firefox (1 click) • Chrome • Edge • Cốc Cốc",
+            dir_card,
+            text="Thư mục lưu mặc định",
             font=ctk.CTkFont(size=12, weight="bold"),
             anchor="w",
-        ).grid(row=0, column=0, columnspan=2, padx=12, pady=(10, 2), sticky="ew")
-        ctk.CTkLabel(
-            ext_box,
-            text=(
-                "• Firefox: đã ký chính chủ Mozilla — bấm nút bên dưới, Firefox tự hỏi 'Thêm tiện ích' (vĩnh viễn, không mất khi tắt máy).\n"
-                "• Chrome / Edge / Cốc Cốc: mở trang extensions → Developer mode → Load unpacked → chọn thư mục extension/."
-            ),
-            justify="left",
-            font=ctk.CTkFont(size=11),
-            text_color=("#475569", "#94A3B8"),
-            anchor="w",
-        ).grid(row=1, column=0, columnspan=2, padx=12, pady=(0, 8), sticky="ew")
-        ext_btns = ctk.CTkFrame(ext_box, fg_color="transparent")
-        ext_btns.grid(row=2, column=0, columnspan=2, padx=12, pady=(0, 10), sticky="w")
-        ctk.CTkButton(
-            ext_btns,
-            text="Cài cho Firefox (1 click)",
-            width=185,
+        ).grid(row=0, column=0, columnspan=2, padx=12, pady=(10, 4), sticky="ew")
+        self.dir_var = ctk.StringVar(value=self.config_data.download_dir)
+        ctk.CTkEntry(
+            dir_card,
+            textvariable=self.dir_var,
+            state="readonly",
             height=30,
             corner_radius=6,
+            border_color=("#CBD5E1", "#334155"),
+        ).grid(row=1, column=0, padx=(12, 6), pady=(0, 10), sticky="ew")
+        ctk.CTkButton(
+            dir_card,
+            text="Chọn",
+            width=64,
+            height=30,
+            corner_radius=6,
+            font=ctk.CTkFont(size=11, weight="bold"),
+            fg_color=("#E2E8F0", "#334155"),
+            hover_color=("#CBD5E1", "#475569"),
+            text_color=("#0F172A", "#F8FAFC"),
+            command=self._choose_download_dir,
+        ).grid(row=1, column=1, padx=(0, 12), pady=(0, 10))
+
+        # Card phải: Công cụ & 3 nút cập nhật (gọn đẹp trong khung góc trên phải)
+        tools_card = ctk.CTkFrame(top_row, **card_style)
+        tools_card.grid(row=0, column=1, padx=(6, 0), sticky="nsew")
+
+        self.tools_info_label = ctk.CTkLabel(
+            tools_card,
+            text=self._build_tools_summary(),
+            justify="left",
+            font=ctk.CTkFont(size=11, weight="bold"),
+            text_color=("#334155", "#CBD5E1"),
+            height=18,
+            anchor="w",
+        )
+        self.tools_info_label.grid(row=0, column=0, padx=12, pady=(10, 4), sticky="ew")
+
+        tools_btn_box = ctk.CTkFrame(tools_card, fg_color="transparent", height=0)
+        tools_btn_box.grid(row=1, column=0, padx=12, pady=(0, 2), sticky="w")
+
+        self.app_update_btn = ctk.CTkButton(
+            tools_btn_box,
+            text="Kiểm tra cập nhật",
+            width=124,
+            height=30,
+            corner_radius=6,
+            font=ctk.CTkFont(size=11, weight="bold"),
+            fg_color="#2563EB",
+            hover_color="#1D4ED8",
+            command=self._on_app_update_clicked,
+        )
+        self.app_update_btn.pack(side="left", padx=(0, 6))
+
+        self.bootstrap_btn = ctk.CTkButton(
+            tools_btn_box,
+            text="Tải công cụ nền",
+            width=112,
+            height=30,
+            corner_radius=6,
+            font=ctk.CTkFont(size=11),
+            fg_color=("#E2E8F0", "#334155"),
+            hover_color=("#CBD5E1", "#475569"),
+            text_color=("#0F172A", "#F8FAFC"),
+            command=self._start_bootstrap_download,
+        )
+        self.bootstrap_btn.pack(side="left", padx=(0, 6))
+
+        self.update_btn = ctk.CTkButton(
+            tools_btn_box,
+            text="Cập nhật yt-dlp",
+            width=110,
+            height=30,
+            corner_radius=6,
+            font=ctk.CTkFont(size=11),
+            fg_color=("#E2E8F0", "#334155"),
+            hover_color=("#CBD5E1", "#475569"),
+            text_color=("#0F172A", "#F8FAFC"),
+            command=self._on_update_ytdlp,
+        )
+        self.update_btn.pack(side="left")
+
+        self.update_status_label = ctk.CTkLabel(
+            tools_card,
+            text="",
+            font=ctk.CTkFont(size=10),
+            text_color=("#64748B", "#94A3B8"),
+            height=14,
+            anchor="w",
+        )
+        self.update_status_label.grid(row=2, column=0, padx=12, pady=(0, 6), sticky="ew")
+
+        # Hàng 1: Tùy chọn chia 2 cột gọn, height=0 khử sạch khoảng trắng thừa
+        opts_card = ctk.CTkFrame(page, **card_style)
+        opts_card.grid(row=1, column=0, pady=(0, 8), sticky="ew")
+        opts_card.grid_columnconfigure(0, weight=1)
+        opts_card.grid_columnconfigure(1, weight=0)
+        opts_card.grid_columnconfigure(2, weight=0)
+
+        left_opts = ctk.CTkFrame(opts_card, fg_color="transparent", height=0)
+        left_opts.grid(row=0, column=0, padx=(14, 12), pady=12, sticky="nsew")
+
+        switch_style = {
+            "progress_color": "#2563EB",
+            "button_color": ("#FFFFFF", "#F8FAFC"),
+            "button_hover_color": ("#E2E8F0", "#CBD5E1"),
+            "switch_width": 40,
+            "switch_height": 20,
+            "height": 24,
+        }
+
+        ctk.CTkLabel(
+            left_opts,
+            text="Tùy chọn hoạt động",
             font=ctk.CTkFont(size=12, weight="bold"),
+            anchor="w",
+        ).pack(anchor="w", pady=(0, 8))
+
+        self.clipboard_switch_var = ctk.BooleanVar(value=self.config_data.clipboard_watch_enabled)
+        ctk.CTkSwitch(
+            left_opts,
+            text="Tự bắt link video từ Clipboard (chỉ domain an toàn)",
+            variable=self.clipboard_switch_var,
+            command=self._save_settings,
+            **switch_style,
+        ).pack(anchor="w", pady=5)
+
+        self.aria2c_switch_var = ctk.BooleanVar(value=self.config_data.use_aria2c)
+        ctk.CTkSwitch(
+            left_opts,
+            text="Tăng tốc tải đa kết nối bằng aria2c (tự fallback nếu lỗi)",
+            variable=self.aria2c_switch_var,
+            command=self._save_settings,
+            **switch_style,
+        ).pack(anchor="w", pady=5)
+
+        self.tray_switch_var = ctk.BooleanVar(value=self.config_data.minimize_to_tray)
+        ctk.CTkSwitch(
+            left_opts,
+            text="Thu gọn khay hệ thống khi bấm nút đóng (X)",
+            variable=self.tray_switch_var,
+            command=self._save_settings,
+            **switch_style,
+        ).pack(anchor="w", pady=5)
+
+        self.playlist_switch_var = ctk.BooleanVar(value=self.config_data.allow_playlists)
+        ctk.CTkSwitch(
+            left_opts,
+            text="Cho phép tải cả Playlist YouTube (gom vào thư mục con)",
+            variable=self.playlist_switch_var,
+            command=self._save_settings,
+            **switch_style,
+        ).pack(anchor="w", pady=5)
+
+        self.autostart_switch_var = ctk.BooleanVar(value=is_autostart_enabled())
+        ctk.CTkSwitch(
+            left_opts,
+            text="Tự khởi động VeloGet cùng Windows (Startup, không đụng registry)",
+            variable=self.autostart_switch_var,
+            command=self._on_autostart_toggled,
+            **switch_style,
+        ).pack(anchor="w", pady=5)
+
+        # Vạch ngăn mảnh giữa 2 cột
+        sep = ctk.CTkFrame(opts_card, width=1, height=0, fg_color=("#E2E8F0", "#334155"))
+        sep.grid(row=0, column=1, pady=14, sticky="ns")
+
+        right_opts = ctk.CTkFrame(opts_card, fg_color="transparent", height=0)
+        right_opts.grid(row=0, column=2, padx=(16, 16), pady=12, sticky="n")
+        right_opts.grid_columnconfigure(1, weight=1)
+
+        menu_style = {
+            "width": 134,
+            "height": 28,
+            "corner_radius": 6,
+            "fg_color": ("#F1F5F9", "#0F172A"),
+            "text_color": ("#0F172A", "#F8FAFC"),
+            "button_color": ("#CBD5E1", "#334155"),
+            "button_hover_color": ("#94A3B8", "#475569"),
+        }
+
+        ctk.CTkLabel(right_opts, text="Hiệu năng & Mặc định", font=ctk.CTkFont(size=12, weight="bold")).grid(
+            row=0, column=0, columnspan=2, pady=(0, 8), sticky="w"
+        )
+
+        quality_labels = [label for label, _ in QUALITY_PRESETS]
+        default_q_label = QUALITY_KEY_TO_LABEL.get(self.config_data.default_format, quality_labels[3])
+        ctk.CTkLabel(right_opts, text="Chất lượng mặc định:").grid(row=1, column=0, padx=(0, 10), pady=5, sticky="w")
+        self.default_format_var = ctk.StringVar(value=default_q_label)
+        ctk.CTkOptionMenu(
+            right_opts,
+            values=quality_labels,
+            variable=self.default_format_var,
+            command=self._on_default_format_changed,
+            **menu_style,
+        ).grid(row=1, column=1, pady=5, sticky="e")
+
+        ctk.CTkLabel(right_opts, text="Kết nối aria2c:").grid(row=2, column=0, padx=(0, 10), pady=5, sticky="w")
+        self.conns_var = ctk.StringVar(value=str(self.config_data.aria2c_connections))
+        ctk.CTkOptionMenu(
+            right_opts,
+            values=["2", "4", "8", "12", "16"],
+            variable=self.conns_var,
+            command=lambda _v: self._save_settings(),
+            **menu_style,
+        ).grid(row=2, column=1, pady=5, sticky="e")
+
+        ctk.CTkLabel(right_opts, text="Tải song song:").grid(row=3, column=0, padx=(0, 10), pady=5, sticky="w")
+        self.parallel_var = ctk.StringVar(value=str(self.config_data.max_concurrent_downloads))
+        ctk.CTkOptionMenu(
+            right_opts,
+            values=["1", "2", "3", "4"],
+            variable=self.parallel_var,
+            command=lambda _v: self._save_settings(),
+            **menu_style,
+        ).grid(row=3, column=1, pady=5, sticky="e")
+
+        ctk.CTkLabel(right_opts, text="Giao diện (Theme):").grid(row=4, column=0, padx=(0, 10), pady=5, sticky="w")
+        self.theme_var = ctk.StringVar(value=self.config_data.theme_mode)
+        ctk.CTkOptionMenu(
+            right_opts,
+            values=["System", "Light", "Dark"],
+            variable=self.theme_var,
+            command=self._on_theme_changed,
+            **menu_style,
+        ).grid(row=4, column=1, pady=5, sticky="e")
+
+        # Hàng 2: Extension box gọn 1 khối ngang (không cắt chữ)
+        ext_box = ctk.CTkFrame(page, **card_style)
+        ext_box.grid(row=2, column=0, pady=(0, 8), sticky="ew")
+        ext_box.grid_columnconfigure(0, weight=1)
+
+        ext_text = ctk.CTkFrame(ext_box, fg_color="transparent", height=0)
+        ext_text.grid(row=0, column=0, padx=14, pady=12, sticky="w")
+        ctk.CTkLabel(
+            ext_text,
+            text="Nút nổi trình duyệt (Extension)",
+            font=ctk.CTkFont(size=12, weight="bold"),
+            anchor="w",
+        ).pack(anchor="w")
+        ctk.CTkLabel(
+            ext_text,
+            text="Firefox: cài 1 click vĩnh viễn  •  Chrome / Edge / Cốc Cốc: Developer mode → Load unpacked",
+            font=ctk.CTkFont(size=11),
+            text_color=("#64748B", "#94A3B8"),
+            anchor="w",
+        ).pack(anchor="w", pady=(2, 0))
+
+        ext_btns = ctk.CTkFrame(ext_box, fg_color="transparent", height=0)
+        ext_btns.grid(row=0, column=1, padx=14, pady=12, sticky="e")
+        ctk.CTkButton(
+            ext_btns,
+            text="Cài Firefox (1 click)",
+            width=142,
+            height=30,
+            corner_radius=6,
+            font=ctk.CTkFont(size=11, weight="bold"),
             fg_color="#2563EB",
             hover_color="#1D4ED8",
             command=self._install_firefox_addon,
-        ).pack(side="left", padx=(0, 8))
+        ).pack(side="left", padx=(0, 6))
         ctk.CTkButton(
             ext_btns,
-            text="Mở gói Chrome / Edge / Cốc Cốc",
-            width=210,
+            text="Gói Chrome / Edge",
+            width=136,
             height=30,
             corner_radius=6,
+            font=ctk.CTkFont(size=11),
             fg_color=("#E2E8F0", "#334155"),
             hover_color=("#CBD5E1", "#475569"),
             text_color=("#0F172A", "#F8FAFC"),
             command=lambda: self._open_extension_folder("extension"),
         ).pack(side="left")
 
-        # Tools & Updater
-        info_box = ctk.CTkFrame(scroll, corner_radius=8)
-        info_box.grid(row=11, column=0, columnspan=2, padx=12, pady=(10, 10), sticky="ew")
-        info_box.grid_columnconfigure(0, weight=1)
-
-        ff_text = self.tool_status.get("ffmpeg") or "Chưa có (bấm Tải công cụ nền)"
-        ar_text = self.tool_status.get("aria2c") or "Chưa tìm thấy (dùng luồng gốc yt-dlp)"
-        js_text = self.tool_status.get("deno") or self.tool_status.get("node") or "Chưa có (bấm Tải công cụ nền)"
-        self.tools_info_label = ctk.CTkLabel(
-            info_box,
+        # Hàng 4 (sau spacer mềm ở hàng 3): Footer tác giả neo gọn sát đáy
+        about_box = ctk.CTkFrame(page, **card_style)
+        about_box.grid(row=4, column=0, sticky="sew")
+        about_box.grid_columnconfigure(0, weight=1)
+        ctk.CTkLabel(
+            about_box,
             text=(
-                f"yt-dlp: v{get_ytdlp_version()}\n"
-                f"ffmpeg: {ff_text}\n"
-                f"JS runtime: {js_text}\n"
-                f"aria2c: {ar_text}"
+                f"{APP_NAME} v{APP_VERSION}  •  Phát triển bởi Ngô Thanh Cường (Tony-Ngo85)  •  "
+                "Chỉ hỗ trợ tải nội dung công khai / cá nhân hợp pháp."
             ),
-            justify="left",
             font=ctk.CTkFont(size=11),
+            text_color=("#475569", "#94A3B8"),
             anchor="w",
-        )
-        self.tools_info_label.grid(row=0, column=0, padx=12, pady=(10, 6), sticky="w")
-
-        tools_btn_box = ctk.CTkFrame(info_box, fg_color="transparent")
-        tools_btn_box.grid(row=0, column=1, padx=12, pady=10, sticky="e")
-
-        self.app_update_btn = ctk.CTkButton(
-            tools_btn_box,
-            text="Kiểm tra cập nhật",
-            width=155,
-            fg_color=("#2563EB", "#2563EB"),
-            hover_color=("#1D4ED8", "#1D4ED8"),
-            command=self._on_app_update_clicked,
-        )
-        self.app_update_btn.pack(pady=(0, 6))
-
-        self.bootstrap_btn = ctk.CTkButton(
-            tools_btn_box,
-            text="Tải công cụ nền",
-            width=155,
+        ).grid(row=0, column=0, padx=14, pady=9, sticky="w")
+        ctk.CTkButton(
+            about_box,
+            text="Mở GitHub",
+            width=96,
+            height=26,
+            corner_radius=6,
+            font=ctk.CTkFont(size=11),
             fg_color=("#E2E8F0", "#334155"),
             hover_color=("#CBD5E1", "#475569"),
             text_color=("#0F172A", "#F8FAFC"),
-            command=self._start_bootstrap_download,
-        )
-        self.bootstrap_btn.pack(pady=(0, 6))
-
-        self.update_btn = ctk.CTkButton(
-            tools_btn_box,
-            text="Cập nhật yt-dlp",
-            width=155,
-            fg_color=("#E2E8F0", "#334155"),
-            hover_color=("#CBD5E1", "#475569"),
-            text_color=("#0F172A", "#F8FAFC"),
-            command=self._on_update_ytdlp,
-        )
-        self.update_btn.pack()
-
-        self.update_status_label = ctk.CTkLabel(
-            info_box,
-            text="",
-            font=ctk.CTkFont(size=11),
-            text_color=("gray35", "gray72"),
-            anchor="w",
-        )
-        self.update_status_label.grid(row=1, column=0, columnspan=2, padx=12, pady=(0, 10), sticky="ew")
+            command=lambda: webbrowser.open("https://github.com/Tony-Ngo85/VeloGet"),
+        ).grid(row=0, column=1, padx=14, pady=9, sticky="e")
 
     # ------------------------------------------------------------------ Actions
     def _paste_from_clipboard(self) -> None:
@@ -732,7 +898,7 @@ class VeloGetApp(ctk.CTk):
 
             w = self._queue_widgets[task.task_id]
             w["frame"].grid(row=row_idx, column=0, padx=2, pady=3, sticky="ew")
-            title_display = task.title if len(task.title) <= 82 else task.title[:79] + "..."
+            title_display = _short_display_title(task.title, 78)
             w["title"].configure(text=f"[{task.quality_key.upper()}]  {title_display}")
             w["progress"].set(max(0.0, min(1.0, task.percent / 100.0)))
 
@@ -890,6 +1056,13 @@ class VeloGetApp(ctk.CTk):
         except Exception as exc:
             messagebox.showerror(APP_NAME, f"Không mở được thư mục: {exc}")
 
+    def _on_default_format_changed(self, label: str) -> None:
+        key = QUALITY_LABEL_TO_KEY.get(label)
+        if key:
+            self.config_data.default_format = key
+            self.quality_var.set(label)
+        self._save_settings()
+
     def _on_theme_changed(self, value: str) -> None:
         ctk.set_appearance_mode(value)
         self._save_settings()
@@ -904,6 +1077,10 @@ class VeloGetApp(ctk.CTk):
         self.config_data.aria2c_connections = int(self.conns_var.get())
         self.config_data.max_concurrent_downloads = int(self.parallel_var.get())
         self.config_data.theme_mode = self.theme_var.get()
+        if hasattr(self, "default_format_var"):
+            key = QUALITY_LABEL_TO_KEY.get(self.default_format_var.get())
+            if key:
+                self.config_data.default_format = key
         self.config_data.save()
         self._update_status_badges()
 
@@ -977,21 +1154,17 @@ class VeloGetApp(ctk.CTk):
         self.status_hint.configure(text=msg)
         self.update_status_label.configure(text=msg)
 
+    def _build_tools_summary(self) -> str:
+        ff = "ffmpeg ✓" if self.tool_status.get("ffmpeg") else "ffmpeg • Thiếu"
+        js = "JS runtime ✓" if (self.tool_status.get("deno") or self.tool_status.get("node")) else "JS runtime • Thiếu"
+        ar = "aria2c ✓" if self.tool_status.get("aria2c") else "aria2c • Tùy chọn"
+        return f"yt-dlp v{get_ytdlp_version()}   •   {ff}   •   {js}   •   {ar}"
+
     def _on_bootstrap_done(self, ok: bool, msg: str) -> None:
         self.bootstrap_btn.configure(state="normal", text="Tải công cụ nền")
         self.tool_status = get_tool_status()
         self._update_status_badges()
-        ff_text = self.tool_status.get("ffmpeg") or "Chưa có (bấm Tải công cụ nền)"
-        ar_text = self.tool_status.get("aria2c") or "Chưa tìm thấy (dùng luồng gốc yt-dlp)"
-        js_text = self.tool_status.get("deno") or self.tool_status.get("node") or "Chưa có (bấm Tải công cụ nền)"
-        self.tools_info_label.configure(
-            text=(
-                f"yt-dlp: v{get_ytdlp_version()}\n"
-                f"ffmpeg: {ff_text}\n"
-                f"JS runtime: {js_text}\n"
-                f"aria2c: {ar_text}"
-            )
-        )
+        self.tools_info_label.configure(text=self._build_tools_summary())
         self.status_hint.configure(text=msg)
         self.update_status_label.configure(text=msg)
         if ok:

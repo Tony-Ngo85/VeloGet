@@ -1,10 +1,44 @@
 .veloget-widget {
   position: absolute;
-  top: 12px;
-  right: 58px;
-  z-index: 2147483640;
+  top: 10px;
+  right: 52px;
+  z-index: 2147483647 !important;
+  isolation: isolate;
+  pointer-events: auto !important;
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
   user-select: none;
+}
+
+/* Gắn thẳng lên document.body theo tọa độ iframe -> không bao giờ bị overflow:hidden cắt mất */
+.veloget-widget.veloget-floating-page {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: auto;
+  z-index: 2147483647 !important;
+}
+
+.veloget-widget.veloget-floating-page .veloget-float-btn {
+  background: rgba(37, 99, 235, 0.94);
+  opacity: 0.95;
+}
+
+/* Chế độ chuẩn kiểu IDM: nằm gọn bên NGOÀI viền trên góc phải khung video / iframe */
+.veloget-widget.veloget-above {
+  top: -36px;
+  right: 0;
+}
+
+/* Chế độ YouTube trang chủ (hover xem trước): nằm gọn cạnh nút Loa */
+.veloget-widget.veloget-preview {
+  top: 10px;
+  right: 52px;
+}
+
+/* Dự phòng cho iframe lạ khi không thể gắn từ trang ngoài */
+.veloget-widget.veloget-embed {
+  top: 58px;
+  right: 14px;
 }
 
 .veloget-float-btn {
@@ -12,33 +46,40 @@
   align-items: center;
   gap: 5px;
   padding: 6px 11px;
-  border: 1px solid rgba(255, 255, 255, 0.28);
+  border: 1px solid rgba(255, 255, 255, 0.35);
   border-radius: 6px;
-  background: rgba(15, 23, 42, 0.82);
+  background: rgba(15, 23, 42, 0.86);
   color: #f8fafc;
   font-size: 11.5px;
   font-weight: 600;
   line-height: 1;
   cursor: pointer;
+  pointer-events: auto !important;
   box-shadow: 0 3px 10px rgba(0, 0, 0, 0.35);
   backdrop-filter: blur(6px);
   opacity: 0.82;
-  transition: opacity 0.15s ease, transform 0.12s ease, background 0.15s ease;
+  transition: opacity 0.16s ease, transform 0.12s ease, background 0.15s ease;
+}
+
+.veloget-widget.veloget-above .veloget-float-btn {
+  background: rgba(37, 99, 235, 0.92);
+  opacity: 0.92;
 }
 
 .veloget-float-btn:hover,
+.veloget-widget:hover .veloget-float-btn,
 .veloget-widget.veloget-open .veloget-float-btn {
-  opacity: 1;
-  background: rgba(37, 99, 235, 0.96);
+  opacity: 1 !important;
+  background: rgba(29, 78, 216, 0.98);
 }
 
 .veloget-float-btn.veloget-sent {
-  opacity: 1;
+  opacity: 1 !important;
   background: rgba(22, 163, 74, 0.96);
 }
 
 .veloget-float-btn.veloget-error {
-  opacity: 1;
+  opacity: 1 !important;
   background: rgba(217, 119, 6, 0.96);
 }
 
@@ -59,13 +100,14 @@
   position: absolute;
   top: calc(100% + 6px);
   right: 0;
-  min-width: 168px;
+  min-width: 172px;
   padding: 5px;
   border-radius: 8px;
   border: 1px solid rgba(148, 163, 184, 0.32);
   background: rgba(15, 23, 42, 0.96);
   box-shadow: 0 10px 26px rgba(0, 0, 0, 0.48);
   backdrop-filter: blur(8px);
+  z-index: 2147483647 !important;
 }
 
 .veloget-widget.veloget-open .veloget-menu {
